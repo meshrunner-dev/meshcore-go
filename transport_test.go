@@ -104,3 +104,81 @@ func TestTransportCodeReservedBump(t *testing.T) {
 		}
 	}
 }
+
+func TestScopeRoundTrip(t *testing.T) {
+	// Scoping stamps a code the same key matches, and the route it
+	// picks follows the one the packet already had.
+	key := TransportKeyForName("fr")
+	for _, c := range []struct {
+		from, want RouteType
+		direct     bool
+	}{
+		{RouteFlood, RouteTransportFlood, false},
+		{RouteDirect, RouteTransportDirect, true},
+	} {
+		p := &Packet{
+			Header:  MakeHeader(c.from, PayloadTypeTxtMsg, PayloadVer1),
+			Payload: []byte("bonsoir"),
+		}
+		key.Scope(p)
+		if p.Route() != c.want {
+			t.Fatalf("route %v became %v, want %v", c.from, p.Route(), c.want)
+		}
+		if !p.HasTransportCodes() || !key.Matches(p) {
+			t.Fatalf("scoped packet does not match its own key: % x", p.TransportCodes)
+		}
+		if p.TransportCodes[1] != 0 {
+			t.Errorf("second code = %#x, want zero — the reference reserves it", p.TransportCodes[1])
+		}
+		if TransportKeyForName("de").Matches(p) {
+			t.Error("another region matched")
+		}
+		// Marshalling carries the codes, and the round trip preserves them.
+		raw, err := p.MarshalBinary()
+		if err != nil {
+			t.Fatal(err)
+		}
+		back, err := ParsePacket(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if back.TransportCodes != p.TransportCodes || !key.Matches(back) {
+			t.Fatalf("round trip lost the scope: % x", back.TransportCodes)
+		}
+
+		back.Unscope()
+		if back.HasTransportCodes() || back.Route() != c.from {
+			t.Fatalf("unscoped to %v with codes % x", back.Route(), back.TransportCodes)
+		}
+	}
+}
+
+func TestScopeWithNullKeyLeavesItPlain(t *testing.T) {
+	// The reference falls through to a plain send when no default
+	// scope is configured.
+	p := &Packet{
+		Header:  MakeHeader(RouteFlood, PayloadTypeAdvert, PayloadVer1),
+		Payload: []byte("x"),
+	}
+	TransportKey{}.Scope(p)
+	if p.HasTransportCodes() || p.Route() != RouteFlood {
+		t.Fatalf("a null key scoped the packet: route %v codes % x", p.Route(), p.TransportCodes)
+	}
+}
+
+func TestScopeSurvivesAPathAppend(t *testing.T) {
+	// The code covers type and payload only, which is what lets a
+	// relay append its hash and forward the scope untouched.
+	key := TransportKeyForName("fr")
+	p := &Packet{
+		Header:  MakeHeader(RouteFlood, PayloadTypeAdvert, PayloadVer1),
+		Payload: []byte("announcement"),
+	}
+	key.Scope(p)
+	if err := p.AppendPathHash([]byte{0xAB}); err != nil {
+		t.Fatal(err)
+	}
+	if !key.Matches(p) {
+		t.Fatal("appending a hop invalidated the scope")
+	}
+}

@@ -94,3 +94,41 @@ func MatchTransportRegion(p *Packet, keys []TransportKey) int {
 	}
 	return -1
 }
+
+// Scope confines a packet to this region: it stamps the transport code
+// derived from the packet's own payload and turns the route into its
+// scoped form — a flood becomes TRANSPORT_FLOOD, a direct packet
+// TRANSPORT_DIRECT. A null key leaves the packet untouched and unscoped,
+// which is what the reference does when no default scope is configured
+// (MyMesh::sendFloodScoped).
+//
+// The second code stays zero. The reference reserves it for the
+// sender's home region and has never written anything else there; a
+// reader that finds a value in it is reading a protocol this library
+// does not yet speak.
+//
+// Scope must be called once the payload is final: the code is computed
+// over it, so any later edit invalidates the scope. The path may still
+// change afterwards — a relay appends its hash to a scoped flood and
+// the code stays valid, which is what lets a scope survive every hop.
+func (k TransportKey) Scope(p *Packet) {
+	if k.IsZero() {
+		return
+	}
+	route := RouteTransportFlood
+	if p.IsRouteDirect() {
+		route = RouteTransportDirect
+	}
+	p.Header = MakeHeader(route, p.PayloadType(), p.PayloadVer())
+	p.TransportCodes = [2]uint16{k.Code(p), 0}
+}
+
+// Unscope returns a packet to plain routing, dropping both codes.
+func (p *Packet) Unscope() {
+	route := RouteFlood
+	if p.IsRouteDirect() {
+		route = RouteDirect
+	}
+	p.Header = MakeHeader(route, p.PayloadType(), p.PayloadVer())
+	p.TransportCodes = [2]uint16{}
+}
