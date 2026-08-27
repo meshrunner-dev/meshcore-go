@@ -17,3 +17,5 @@ require (
 	golang.org/x/net v0.57.0 // indirect
 	golang.org/x/sync v0.17.0 // indirect
 )
+
+retract v1.2.0 // repo tag and published module bytes diverged; use v1.3.0 or later
