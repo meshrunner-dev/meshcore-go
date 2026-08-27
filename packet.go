@@ -1,6 +1,7 @@
 package meshcore
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/binary"
 	"errors"
@@ -124,6 +125,41 @@ func (p *Packet) AppendPathHash(hash []byte) error {
 	p.Path = grown
 	p.SetPathHashCount(p.PathHashCount() + 1)
 	return nil
+}
+
+// AppendTraceHop records this node's reading of a trace and walks it
+// on. A TRACE path carries one raw quarter-dB byte per hop rather than
+// node hashes, so the descriptor counts bytes and its size bits must
+// read one (Mesh::onRecvPacket).
+func (p *Packet) AppendTraceHop(snr float64) error {
+	if p.PayloadType() != PayloadTypeTrace {
+		return fmt.Errorf("AppendTraceHop: %w", ErrBadPayloadType)
+	}
+	if p.PathHashSize() != 1 {
+		return ErrInvalidPathLen
+	}
+	if next := p.PathHashCount() + 1; next > 63 || next > MaxPathSize {
+		return ErrPathTooLarge
+	}
+	grown := make([]byte, 0, len(p.Path)+1)
+	grown = append(grown, p.Path...)
+	grown = append(grown, EncodeSNR(snr))
+	p.Path = grown
+	p.SetPathHashCount(p.PathHashCount() + 1)
+	return nil
+}
+
+// InheritRouting makes p travel the way src travelled: same route
+// type, same transport codes, same path already walked. The payload
+// type and version stay p's own. This is the step a relay takes when
+// it rebuilds a packet mid-flight rather than forwarding it verbatim —
+// dropping the transport codes there would strand the rebuilt packet
+// outside the mesh that asked for it.
+func (p *Packet) InheritRouting(src *Packet) {
+	p.Header = MakeHeader(src.Route(), p.PayloadType(), p.PayloadVer())
+	p.TransportCodes = src.TransportCodes
+	p.Path = bytes.Clone(src.Path)
+	p.PathLen = src.PathLen
 }
 
 // ConsumeNextHop removes and returns the first hash of a direct path —

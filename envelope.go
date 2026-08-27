@@ -159,6 +159,26 @@ func ParseMultipart(payload []byte) (*Multipart, error) {
 	}, nil
 }
 
+// UnwrapMultipart opens a MULTIPART and returns both halves of what a
+// relay needs: the parsed wrapper, and a copy of the packet carrying
+// the inner payload alone. Header, path and transport codes are left
+// untouched on that copy — the payload type still reads MULTIPART —
+// because that is the shape the reference hashes for duplicate
+// detection and walks forward (Mesh::forwardMultipartDirect).
+func (p *Packet) UnwrapMultipart() (*Multipart, *Packet, error) {
+	if p.PayloadType() != PayloadTypeMultipart {
+		return nil, nil, fmt.Errorf("UnwrapMultipart: %w", ErrBadPayloadType)
+	}
+	mp, err := ParseMultipart(p.Payload)
+	if err != nil {
+		return nil, nil, err
+	}
+	inner := *p
+	inner.Payload = mp.Data
+	inner.Path = bytes.Clone(p.Path)
+	return mp, &inner, nil
+}
+
 // Trace is a decoded TRACE packet. The requested route rides in the
 // payload (RouteHashes, node-hash entries of HashWidth bytes each);
 // the traversed hops record their SNR in the packet path, in quarter

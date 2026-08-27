@@ -126,7 +126,7 @@ func BuildDiscoverResp(resp DiscoverResp, prefixOnly bool) (*Packet, error) {
 		return nil, ErrBadKeyLength
 	}
 	payload := make([]byte, 0, 6+len(key))
-	payload = append(payload, ctlNodeDiscoverResp|resp.NodeType&0x0F, encodeSNR(resp.SNR))
+	payload = append(payload, ctlNodeDiscoverResp|resp.NodeType&0x0F, EncodeSNR(resp.SNR))
 	payload = binary.LittleEndian.AppendUint32(payload, resp.Tag)
 	payload = append(payload, key...)
 	p := &Packet{
@@ -146,14 +146,19 @@ func ParseDiscoverResp(p *Packet) (*DiscoverResp, error) {
 	}
 	return &DiscoverResp{
 		NodeType: p.Payload[0] & 0x0F,
-		SNR:      decodeSNR(p.Payload[1]),
+		SNR:      DecodeSNR(p.Payload[1]),
 		Tag:      binary.LittleEndian.Uint32(p.Payload[2:6]),
 		PubKey:   append([]byte(nil), p.Payload[6:]...),
 	}, nil
 }
 
-// The reference stores SNR as a signed byte of quarter-dB steps.
-func encodeSNR(dB float64) byte {
+// EncodeSNR packs a signal-to-noise reading into the reference's
+// quarter-dB byte: the unit every SNR crosses the air in, from a
+// discovery answer to a trace's walked path. Values beyond the byte's
+// reach are clamped rather than wrapped — a radio reporting nonsense
+// should read as the worst or best the wire can say, not as its
+// opposite.
+func EncodeSNR(dB float64) byte {
 	q := dB * 4
 	switch {
 	case q > 127:
@@ -164,4 +169,5 @@ func encodeSNR(dB float64) byte {
 	return byte(int8(q))
 }
 
-func decodeSNR(b byte) float64 { return float64(int8(b)) / 4 }
+// DecodeSNR is EncodeSNR's inverse.
+func DecodeSNR(b byte) float64 { return float64(int8(b)) / 4 }

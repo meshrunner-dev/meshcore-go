@@ -419,3 +419,47 @@ func TestPathRelayHelpers(t *testing.T) {
 		t.Fatalf("count %d after refusal", full.PathHashCount())
 	}
 }
+
+func TestUnwrapMultipart(t *testing.T) {
+	wrapper := &Packet{
+		Header:         MakeHeader(RouteTransportDirect, PayloadTypeMultipart, PayloadVer1),
+		TransportCodes: [2]uint16{0xBEEF, 0},
+		Path:           []byte{0xAA, 0xBB},
+		PathLen:        2,
+		Payload:        []byte{0x23, 1, 2, 3, 4}, // two more parts, wrapping an ACK
+	}
+	mp, inner, err := wrapper.UnwrapMultipart()
+	if err != nil {
+		t.Fatalf("unwrap: %v", err)
+	}
+	if mp.Remaining != 2 || mp.Inner != PayloadTypeAck || !bytes.Equal(mp.Data, []byte{1, 2, 3, 4}) {
+		t.Fatalf("wrapper: %+v", mp)
+	}
+	// The reference hashes and forwards the stripped packet with its
+	// header untouched — still reading MULTIPART.
+	if inner.PayloadType() != PayloadTypeMultipart || inner.Route() != RouteTransportDirect {
+		t.Errorf("inner header: %#02x", inner.Header)
+	}
+	if !bytes.Equal(inner.Payload, []byte{1, 2, 3, 4}) {
+		t.Errorf("inner payload: %x", inner.Payload)
+	}
+	if inner.TransportCodes != wrapper.TransportCodes || inner.PathLen != 2 {
+		t.Errorf("inner routing: %v %d", inner.TransportCodes, inner.PathLen)
+	}
+	// Consuming a hop off the copy must not touch the original.
+	if _, err := inner.ConsumeNextHop(); err != nil {
+		t.Fatalf("consume: %v", err)
+	}
+	if wrapper.PathLen != 2 || !bytes.Equal(wrapper.Path, []byte{0xAA, 0xBB}) {
+		t.Error("unwrapped copy aliases the wrapper's path")
+	}
+
+	ack, _ := BuildAck([]byte{1, 2, 3, 4})
+	if _, _, err := ack.UnwrapMultipart(); !errors.Is(err, ErrBadPayloadType) {
+		t.Errorf("ack unwrapped as multipart: %v", err)
+	}
+	short := &Packet{Header: MakeHeader(RouteDirect, PayloadTypeMultipart, PayloadVer1), Payload: []byte{0x23}}
+	if _, _, err := short.UnwrapMultipart(); !errors.Is(err, ErrShortFrame) {
+		t.Errorf("short multipart accepted: %v", err)
+	}
+}

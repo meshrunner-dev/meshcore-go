@@ -247,3 +247,74 @@ func TestHashIgnoresPathExceptForTrace(t *testing.T) {
 		t.Fatal("TRACE hash must change with the path descriptor")
 	}
 }
+
+func TestAppendTraceHop(t *testing.T) {
+	p, err := BuildTrace(0x11223344, 0x55667788, 0)
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if err := p.AppendTraceHop(12.5); err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	if err := p.AppendTraceHop(-2.25); err != nil {
+		t.Fatalf("append: %v", err)
+	}
+	// A trace path counts raw quarter-dB bytes, one per hop.
+	if p.PathLen != 2 || !bytes.Equal(p.Path, []byte{50, 0xF7}) {
+		t.Fatalf("path: len %d %x", p.PathLen, p.Path)
+	}
+	tr, err := ParseTrace(p)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(tr.SNRx4) != 2 || tr.SNRx4[0] != 50 || tr.SNRx4[1] != -9 {
+		t.Fatalf("snrs: %v", tr.SNRx4)
+	}
+
+	// Not a trace, and a descriptor that does not count bytes.
+	ack, _ := BuildAck([]byte{1, 2, 3, 4})
+	if err := ack.AppendTraceHop(1); !errors.Is(err, ErrBadPayloadType) {
+		t.Errorf("ack accepted a trace hop: %v", err)
+	}
+	p.SetPathHashSizeAndCount(2, 1)
+	if err := p.AppendTraceHop(1); !errors.Is(err, ErrInvalidPathLen) {
+		t.Errorf("wide hash accepted: %v", err)
+	}
+
+	// The count field is six bits: a full path must refuse, not wrap.
+	full, _ := BuildTrace(1, 2, 0)
+	full.Path = make([]byte, 63)
+	full.SetPathHashCount(63)
+	if err := full.AppendTraceHop(1); !errors.Is(err, ErrPathTooLarge) {
+		t.Errorf("full trace path accepted: %v", err)
+	}
+}
+
+func TestInheritRouting(t *testing.T) {
+	src := &Packet{
+		Header:         MakeHeader(RouteTransportDirect, PayloadTypeMultipart, PayloadVer1),
+		TransportCodes: [2]uint16{0xBEEF, 0},
+		Path:           []byte{0xAA, 0xBB},
+		PathLen:        2,
+		Payload:        []byte{0x3A, 1, 2, 3, 4},
+	}
+	ack, err := BuildAck([]byte{1, 2, 3, 4})
+	if err != nil {
+		t.Fatalf("ack: %v", err)
+	}
+	ack.InheritRouting(src)
+	if ack.Route() != RouteTransportDirect || ack.PayloadType() != PayloadTypeAck {
+		t.Fatalf("header: route %v type %v", ack.Route(), ack.PayloadType())
+	}
+	if ack.TransportCodes != src.TransportCodes {
+		t.Errorf("scope dropped: %v", ack.TransportCodes)
+	}
+	if ack.PathLen != 2 || !bytes.Equal(ack.Path, src.Path) {
+		t.Errorf("path: len %d %x", ack.PathLen, ack.Path)
+	}
+	// The path must not be shared with the packet it came from.
+	ack.Path[0] = 0xFF
+	if src.Path[0] != 0xAA {
+		t.Error("inherited path aliases the source")
+	}
+}
