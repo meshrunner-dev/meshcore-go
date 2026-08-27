@@ -242,11 +242,11 @@ func TestMQTTChannelDerivations(t *testing.T) {
 	}
 }
 
-// TestMQTTTransportRegions proves the transport-region primitive against
+// TestMQTTTransportScopes proves the transport-scope primitive against
 // live traffic: TransportKeyForName("fr").Matches must recognise the
 // real #fr-scoped floods in the capture. As with channels, the code
 // (HMAC over type‖payload) is the authority, not a guess.
-func TestMQTTTransportRegions(t *testing.T) {
+func TestMQTTTransportScopes(t *testing.T) {
 	files, _ := filepath.Glob(filepath.Join("testdata", "mqtt", "*.ndjson.gz"))
 	if len(files) == 0 {
 		t.Skip("no captures in testdata/mqtt yet")
@@ -287,8 +287,8 @@ func TestMQTTTransportRegions(t *testing.T) {
 		}
 	}
 
-	t.Logf("transport-scoped packets: %d, matched region #fr: %d", scoped, matched)
+	t.Logf("transport-scoped packets: %d, matched scope #fr: %d", scoped, matched)
 	if matched == 0 {
-		t.Error("region #fr matched no live traffic — transport-code derivation broken")
+		t.Error("scope #fr matched no live traffic — transport-code derivation broken")
 	}
 }

@@ -8,9 +8,9 @@ import (
 	"testing"
 )
 
-// A real #fr region packet from the Paris capture: transport_codes[0]
+// A real #fr scope packet from the Paris capture: transport_codes[0]
 // is 0x74dc, and TransportKeyForName("fr").Code must reproduce it.
-const frRegionFrameHex = "10dc74000040d77f74e3576cfbbda9462fb8b71fde3a99a20583c44d40832be8" +
+const frScopeFrameHex = "10dc74000040d77f74e3576cfbbda9462fb8b71fde3a99a20583c44d40832be8" +
 	"454c262f66ccd46d7a6a5436b3b465486fd21475814b9690c98b9d4c34efac13" +
 	"dd7c03c5e0a34544dd7906efbc61acb75fa0acbe58d36c2242afed91ba5c8153" +
 	"5a6b28d5835e1ff2130c920552e9026ce924004652393453544d4e204d617474" +
@@ -32,7 +32,7 @@ func TestTransportKeyForName(t *testing.T) {
 }
 
 func TestTransportCodeAgainstLiveVector(t *testing.T) {
-	frame, err := hex.DecodeString(frRegionFrameHex)
+	frame, err := hex.DecodeString(frScopeFrameHex)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,26 +51,26 @@ func TestTransportCodeAgainstLiveVector(t *testing.T) {
 	if !k.Matches(p) {
 		t.Fatal("Matches false on a genuine #fr packet")
 	}
-	// A different region must not match.
+	// A different scope must not match.
 	if TransportKeyForName("paris").Matches(p) {
-		t.Fatal("wrong region matched")
+		t.Fatal("wrong scope matched")
 	}
-	// MatchTransportRegion finds it by index.
+	// MatchScope finds it by index.
 	keys := []TransportKey{TransportKeyForName("test"), k, TransportKeyForName("paris")}
-	if MatchTransportRegion(p, keys) != 1 {
-		t.Fatalf("MatchTransportRegion = %d, want 1", MatchTransportRegion(p, keys))
+	if MatchScope(p, keys) != 1 {
+		t.Fatalf("MatchScope = %d, want 1", MatchScope(p, keys))
 	}
 }
 
-// A packet with no transport codes (plain FLOOD) is unscoped: no region
+// A packet with no transport codes (plain FLOOD) is unscoped: no scope
 // key matches it.
 func TestTransportMatchesFalseWhenUnscoped(t *testing.T) {
 	p := &Packet{Header: MakeHeader(RouteFlood, PayloadTypeGrpTxt, 0), Payload: []byte{1, 2, 3}}
 	if TransportKeyForName("fr").Matches(p) {
-		t.Fatal("unscoped packet matched a region")
+		t.Fatal("unscoped packet matched a scope")
 	}
-	if MatchTransportRegion(p, []TransportKey{TransportKeyForName("fr")}) != -1 {
-		t.Fatal("unscoped packet matched in MatchTransportRegion")
+	if MatchScope(p, []TransportKey{TransportKeyForName("fr")}) != -1 {
+		t.Fatal("unscoped packet matched in MatchScope")
 	}
 }
 
@@ -131,7 +131,7 @@ func TestScopeRoundTrip(t *testing.T) {
 			t.Errorf("second code = %#x, want zero — the reference reserves it", p.TransportCodes[1])
 		}
 		if TransportKeyForName("de").Matches(p) {
-			t.Error("another region matched")
+			t.Error("another scope matched")
 		}
 		// Marshalling carries the codes, and the round trip preserves them.
 		raw, err := p.MarshalBinary()

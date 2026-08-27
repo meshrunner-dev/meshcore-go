@@ -64,7 +64,7 @@ tightly for subpackages to pay their way.
 | Identity | Ed25519 sign/verify (expanded orlp key layout, firmware-compatible), ECDH via Edwards→Montgomery transposition, node hashes |
 | Keys | private-key format detection and conversion (seed, firmware expanded, seed‖pub), vanity public-key mining |
 | Channels | `NewGroupChannel` (raw PSK) / `NewGroupChannelFromBase64`, `NewPublicChannel` (well-known PSK), `NewHashtagChannel` (app convention `SHA256("#"+tag)[:16]`, verified against live traffic) |
-| Regions | `TransportKeyForName` (`SHA256("#"+name)[:16]`) / `NewTransportKey`, `TransportKey.Code`/`Matches` and `MatchTransportRegion` — flood-scope forwarding decisions, verified against live traffic |
+| Scopes | `TransportKeyForName` (`SHA256("#"+name)[:16]`) / `NewTransportKey`, `TransportKey.Code`/`Matches` and `MatchScope` — flood-scope forwarding decisions, verified against live traffic |
 | Cipher | AES-128-ECB + truncated HMAC-SHA256 (`EncryptThenMAC`/`MACThenDecrypt`), reference-faithful |
 | Payloads, build side | ADVERT (signed, + app data), datagrams (TXT/REQ/RESPONSE), ANON_REQ, group datagrams + channel PSK handling, PATH returns, ACK/multi-ACK + `AckCRC`, TRACE, RAW_CUSTOM, CONTROL |
 | Debug & logging | three print levels on every protocol object — `String()` one-liner for trace logs (plain `%v`), `Packet.Summary()` minimal form, `Dump()` framed multi-line view with hex dump — plus `Packet.RawHex()`; `LocalIdentity`/`GroupChannel` redact themselves under every fmt verb |
