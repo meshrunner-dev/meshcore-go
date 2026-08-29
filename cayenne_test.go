@@ -1,6 +1,7 @@
 package meshcore
 
 import (
+	"bytes"
 	"encoding/hex"
 	"errors"
 	"math"
@@ -111,11 +112,30 @@ func TestLPPNegativeValues(t *testing.T) {
 
 func TestLPPValueTypeMismatch(t *testing.T) {
 	e := NewLPPEncoder()
-	if err := e.Add(LPPReading{Channel: 1, Type: LPPGPS, Value: 3.14}); !errors.Is(err, ErrBadLPPValue) {
-		t.Errorf("GPS with a float value: %v", err)
+	mustAdd(t, e, LPPReading{Channel: 1, Type: LPPVoltage, Value: 4.2})
+	before := bytes.Clone(e.Bytes())
+	for _, bad := range []LPPReading{
+		{Channel: 2, Type: LPPGPS, Value: 3.14},
+		{Channel: 2, Type: LPPTemperature, Value: LPPGPSValue{}},
+		{Channel: 2, Type: LPPGPS, Value: LPPAccelValue{}},
+	} {
+		if err := e.Add(bad); !errors.Is(err, ErrBadLPPValue) {
+			t.Errorf("Add %+v: %v", bad, err)
+		}
+		if !bytes.Equal(e.Bytes(), before) {
+			t.Errorf("Add %+v changed the buffer: %x, want %x", bad, e.Bytes(), before)
+		}
 	}
 	if err := e.Add(LPPReading{Channel: 1, Type: LPPPolyline, Value: nil}); !errors.Is(err, ErrBadLPP) {
 		t.Errorf("polyline encode should be unsupported: %v", err)
+	}
+	mustAdd(t, e, LPPReading{Channel: 2, Type: LPPTemperature, Value: 23.5})
+	readings, err := LPPDecode(e.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(readings) != 2 || floatVal(t, readings[1]) != 23.5 {
+		t.Fatalf("readings after rejected additions = %+v", readings)
 	}
 }
 

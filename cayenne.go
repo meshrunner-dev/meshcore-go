@@ -221,26 +221,52 @@ func (e *LPPEncoder) Add(r LPPReading) error {
 	if r.Type == LPPPolyline {
 		return fmt.Errorf("%w: polyline encoding is not implemented", ErrBadLPP)
 	}
+	// An encoder is often reused for a whole telemetry reply. Keep an
+	// invalid reading from leaving a header (or a mismatched compound
+	// payload) in front of the next valid one: LPP has no record
+	// delimiter to recover from that desynchronisation.
+	start := len(e.buf)
 	e.buf = append(e.buf, r.Channel, r.Type)
+	var err error
 	switch v := r.Value.(type) {
 	case float64:
-		return e.addScalar(r.Type, v)
+		err = e.addScalar(r.Type, v)
 	case LPPAccelValue:
-		e.i16(v.X * 1000)
-		e.i16(v.Y * 1000)
-		e.i16(v.Z * 1000)
+		if r.Type != LPPAccelerometer {
+			err = fmt.Errorf("%w: type %d got %T", ErrBadLPPValue, r.Type, r.Value)
+		} else {
+			e.i16(v.X * 1000)
+			e.i16(v.Y * 1000)
+			e.i16(v.Z * 1000)
+		}
 	case LPPGyroValue:
-		e.i16(v.X * 100)
-		e.i16(v.Y * 100)
-		e.i16(v.Z * 100)
+		if r.Type != LPPGyrometer {
+			err = fmt.Errorf("%w: type %d got %T", ErrBadLPPValue, r.Type, r.Value)
+		} else {
+			e.i16(v.X * 100)
+			e.i16(v.Y * 100)
+			e.i16(v.Z * 100)
+		}
 	case LPPColourValue:
-		e.buf = append(e.buf, v.R, v.G, v.B)
+		if r.Type != LPPColour {
+			err = fmt.Errorf("%w: type %d got %T", ErrBadLPPValue, r.Type, r.Value)
+		} else {
+			e.buf = append(e.buf, v.R, v.G, v.B)
+		}
 	case LPPGPSValue:
-		e.i24(v.Latitude * 10000)
-		e.i24(v.Longitude * 10000)
-		e.i24(v.Altitude * 100)
+		if r.Type != LPPGPS {
+			err = fmt.Errorf("%w: type %d got %T", ErrBadLPPValue, r.Type, r.Value)
+		} else {
+			e.i24(v.Latitude * 10000)
+			e.i24(v.Longitude * 10000)
+			e.i24(v.Altitude * 100)
+		}
 	default:
-		return fmt.Errorf("%w: type %d got %T", ErrBadLPPValue, r.Type, r.Value)
+		err = fmt.Errorf("%w: type %d got %T", ErrBadLPPValue, r.Type, r.Value)
+	}
+	if err != nil {
+		e.buf = e.buf[:start]
+		return err
 	}
 	return nil
 }
