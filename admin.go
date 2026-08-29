@@ -33,6 +33,10 @@ const RespServerLoginOK = 0x00
 // mandatory timestamp prefix.
 var ErrShortAdminFrame = errors.New("meshcore: admin frame shorter than its timestamp prefix")
 
+// AdminTagSize is the timestamp every admin request and response
+// carries ahead of its body.
+const AdminTagSize = 4
+
 // FrameAdmin prefixes body with the 4-byte timestamp every admin
 // request and response carries.
 func FrameAdmin(timestamp uint32, body []byte) []byte {

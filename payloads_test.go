@@ -250,3 +250,42 @@ func TestBuildTextAckCarriesTheWireCRC(t *testing.T) {
 		t.Errorf("payload %x, want %x", pkt.Payload, want)
 	}
 }
+
+func TestCompositionBudgetsMatchTheBuilders(t *testing.T) {
+	// The budgets are only worth having if a body of exactly that
+	// length composes and one byte more does not: an answer sized by
+	// arithmetic that drifts from the builders is an answer nobody
+	// ever receives.
+	secret := bytes.Repeat([]byte{0x11}, SharedSecretSize)
+	hash := []byte{0x42}
+
+	n := ResponseBodyBudget()
+	if _, err := BuildResponse(hash, hash, secret, 1, make([]byte, n)); err != nil {
+		t.Errorf("a body at the response budget (%d) was refused: %v", n, err)
+	}
+	if _, err := BuildResponse(hash, hash, secret, 1, make([]byte, n+1)); !errors.Is(err, ErrPayloadFull) {
+		t.Errorf("a body one past the response budget composed: %v", err)
+	}
+
+	for _, pathBytes := range []int{0, 1, 4, 16, 32} {
+		path := make([]byte, pathBytes)
+		pathLen := uint8(pathBytes) // one-byte hops
+		b := PathReturnBodyBudget(pathBytes)
+		body := FrameAdmin(1, make([]byte, b))
+		if _, err := BuildPathReturn(hash, hash, secret, pathLen, path,
+			byte(PayloadTypeResponse), body); err != nil {
+			t.Errorf("path %d: a body at the budget (%d) was refused: %v", pathBytes, b, err)
+		}
+		body = FrameAdmin(1, make([]byte, b+1))
+		if _, err := BuildPathReturn(hash, hash, secret, pathLen, path,
+			byte(PayloadTypeResponse), body); !errors.Is(err, ErrPayloadFull) {
+			t.Errorf("path %d: a body one past the budget composed: %v", pathBytes, err)
+		}
+	}
+
+	// An envelope larger than the packet leaves nothing, and says so
+	// rather than reporting a negative budget.
+	if got := SealedBudget(MaxPacketPayload + 10); got != 0 {
+		t.Errorf("an impossible envelope reports %d bytes of room", got)
+	}
+}

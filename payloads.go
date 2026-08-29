@@ -253,6 +253,46 @@ func AckCRC(message, senderPubKey []byte) uint32 {
 	return binary.LittleEndian.Uint32(sha256Trunc(4, message, senderPubKey))
 }
 
+// SealedBudget reports the longest plaintext EncryptThenMAC can seal
+// behind an envelope of envelopeLen bytes and still fit one packet:
+// the MAC and the cipher's block rounding are both accounted for.
+//
+// It exists so a caller can size its content before composing it. The
+// alternative is discovering ErrPayloadFull after the fact, which for
+// a node answering a question means a reply that is simply never sent
+// — and the arithmetic reproduced outside this package, where it
+// drifts.
+func SealedBudget(envelopeLen int) int {
+	room := MaxPacketPayload - envelopeLen - CipherMACSize
+	if room < 0 {
+		return 0
+	}
+	// The ciphertext is a whole number of blocks, so the last partial
+	// block is unusable however much of it is left.
+	return room / CipherBlockSize * CipherBlockSize
+}
+
+// ResponseBodyBudget is the longest body BuildResponse can carry: the
+// sealed budget behind two hashes, less the admin frame's timestamp.
+func ResponseBodyBudget() int {
+	return max(0, SealedBudget(2*PathHashSize)-AdminTagSize)
+}
+
+// PathReturnBodyBudget is the longest body BuildPathReturn can carry
+// beside a walked path of pathBytes bytes — the reply to a question
+// that arrived flooded, which pays for the path it came by. It is
+// bounded by both the packet and the reference's own combined-path
+// ceiling, and never reports more than the smaller.
+func PathReturnBodyBudget(pathBytes int) int {
+	// The sealed plaintext is path_len ‖ path ‖ extra_type ‖ body,
+	// and the body itself carries the admin frame's timestamp.
+	sealed := SealedBudget(2*PathHashSize) - pathBytes - 2 - AdminTagSize
+	// maxCombinedPath bounds path_len ‖ path ‖ extra_type ‖ body too,
+	// with the reference's own five bytes of headroom.
+	combined := maxCombinedPath - pathBytes - 5 - AdminTagSize
+	return max(0, min(sealed, combined))
+}
+
 // BuildTextAck creates the ACK a text message expects: AckCRC over the
 // message, laid out the way the wire carries it. message is the
 // decrypted datagram content up to the end of the text — the cipher's
