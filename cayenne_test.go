@@ -172,3 +172,41 @@ func TestLPPPolylineDecode(t *testing.T) {
 		t.Errorf("polyline = %+v", pl)
 	}
 }
+
+func TestBoundedLPPEncoderRefusesWholeRecords(t *testing.T) {
+	// The limit is in whole records: LPP has no delimiter, so a
+	// buffer cut mid-record decodes as truncated garbage rather than
+	// a shorter answer. A refused reading leaves the buffer exactly
+	// as it was, and the refusal is the normal end of a list.
+	e := NewLPPEncoderWithin(11) // voltage records are 4 bytes
+	for i := range 2 {
+		// Channels start at 1: zero is the wire's end-of-data marker.
+		if err := e.Add(LPPReading{Channel: byte(i + 1), Type: LPPVoltage, Value: 3.3}); err != nil {
+			t.Fatalf("reading %d refused: %v", i, err)
+		}
+	}
+	before := len(e.Bytes())
+	err := e.Add(LPPReading{Channel: 3, Type: LPPVoltage, Value: 3.3})
+	if !errors.Is(err, ErrLPPFull) {
+		t.Fatalf("a third 4-byte record in 11 bytes: %v", err)
+	}
+	if len(e.Bytes()) != before {
+		t.Errorf("the refused record left %d bytes behind", len(e.Bytes())-before)
+	}
+	// What it holds still decodes as whole records.
+	rows, err := LPPDecode(e.Bytes())
+	if err != nil || len(rows) != 2 {
+		t.Errorf("decode = %d rows, %v", len(rows), err)
+	}
+	// A smaller record can still fit the tail the big one could not.
+	if err := e.Add(LPPReading{Channel: 3, Type: LPPPresence, Value: float64(1)}); err != nil {
+		t.Errorf("a 3-byte record in the 3 remaining bytes: %v", err)
+	}
+	// The unbounded encoder is untouched by all this.
+	free := NewLPPEncoder()
+	for i := range 100 {
+		if err := free.Add(LPPReading{Channel: byte(i + 1), Type: LPPVoltage, Value: float64(1)}); err != nil {
+			t.Fatalf("unbounded refused at %d: %v", i, err)
+		}
+	}
+}

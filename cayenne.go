@@ -53,6 +53,9 @@ var (
 	ErrBadLPP = errors.New("meshcore: malformed Cayenne LPP")
 	// ErrBadLPPValue reports a reading whose value does not match its type.
 	ErrBadLPPValue = errors.New("meshcore: Cayenne LPP value type mismatch")
+	// ErrLPPFull reports a reading refused whole because it would not
+	// fit the encoder's limit; the buffer holds only whole records.
+	ErrLPPFull = errors.New("meshcore: Cayenne LPP buffer full")
 )
 
 // polylineScale is the 0.0001° base resolution the polyline extension
@@ -198,10 +201,23 @@ func decodeLPPValue(typ byte, p []byte) any {
 // not safe for concurrent use; the zero value is ready to use.
 type LPPEncoder struct {
 	buf []byte
+	// limit bounds the encoded buffer; zero leaves it unbounded. A
+	// reading that would cross it is refused whole — LPP has no
+	// record delimiter, so a buffer cut mid-record decodes as
+	// truncated garbage rather than as a shorter answer.
+	limit int
 }
 
 // NewLPPEncoder returns an empty encoder.
 func NewLPPEncoder() *LPPEncoder { return &LPPEncoder{} }
+
+// NewLPPEncoderWithin returns an encoder that holds at most limit
+// bytes of whole records. Add answers ErrLPPFull for a reading that
+// would not fit; the buffer stays valid, so a producer may treat the
+// refusal as the normal end of its list. This is how a telemetry
+// answer is sized to the packet that will carry it, before it is
+// composed rather than after it is refused.
+func NewLPPEncoderWithin(limit int) *LPPEncoder { return &LPPEncoder{limit: limit} }
 
 // Bytes returns the encoded buffer, valid until the next Add or Reset.
 func (e *LPPEncoder) Bytes() []byte { return e.buf }
@@ -267,6 +283,10 @@ func (e *LPPEncoder) Add(r LPPReading) error {
 	if err != nil {
 		e.buf = e.buf[:start]
 		return err
+	}
+	if e.limit > 0 && len(e.buf) > e.limit {
+		e.buf = e.buf[:start]
+		return ErrLPPFull
 	}
 	return nil
 }
