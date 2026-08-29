@@ -3,6 +3,7 @@ package meshcore
 import (
 	"bytes"
 	"encoding/hex"
+	"errors"
 	"testing"
 )
 
@@ -113,5 +114,76 @@ func TestDiscoverTypeGuards(t *testing.T) {
 	adv := &Packet{Header: MakeHeader(RouteFlood, PayloadTypeAdvert, PayloadVer1)}
 	if _, err := ParseDiscoverReq(adv); err == nil {
 		t.Error("parsed an advert as a discovery request")
+	}
+}
+
+// The reference dispatches discovery only from the direct, zero-hop CONTROL
+// branch. Parsing the payload without enforcing that context would let a
+// future caller answer a discovery request that MeshCore itself only relays.
+func TestDiscoverRouteGuards(t *testing.T) {
+	req, err := BuildDiscoverReq(DiscoverReq{Filter: RepeaterFilter(), Tag: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := BuildDiscoverResp(DiscoverResp{
+		NodeType: AdvTypeRepeater,
+		PubKey:   make([]byte, PubKeySize),
+	}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	parsers := []struct {
+		name  string
+		pkt   *Packet
+		want  error
+		parse func(*Packet) error
+	}{
+		{
+			name: "request",
+			pkt:  req,
+			want: ErrNotDiscoverReq,
+			parse: func(p *Packet) error {
+				_, err := ParseDiscoverReq(p)
+				return err
+			},
+		},
+		{
+			name: "response",
+			pkt:  resp,
+			want: ErrNotDiscoverResp,
+			parse: func(p *Packet) error {
+				_, err := ParseDiscoverResp(p)
+				return err
+			},
+		},
+	}
+
+	for _, parser := range parsers {
+		t.Run(parser.name, func(t *testing.T) {
+			for _, route := range []RouteType{RouteTransportFlood, RouteFlood} {
+				p := *parser.pkt
+				p.Header = MakeHeader(route, p.PayloadType(), p.PayloadVer())
+				if err := parser.parse(&p); !errors.Is(err, parser.want) {
+					t.Errorf("route %v: err = %v, want %v", route, err, parser.want)
+				}
+			}
+
+			for _, route := range []RouteType{RouteDirect, RouteTransportDirect} {
+				p := *parser.pkt
+				p.Header = MakeHeader(route, p.PayloadType(), p.PayloadVer())
+				p.SetPathHashSizeAndCount(1, 1)
+				p.Path = []byte{0x42}
+				if err := parser.parse(&p); !errors.Is(err, parser.want) {
+					t.Errorf("non-empty %v path: err = %v, want %v", route, err, parser.want)
+				}
+			}
+
+			p := *parser.pkt
+			p.Header = MakeHeader(RouteTransportDirect, p.PayloadType(), p.PayloadVer())
+			if err := parser.parse(&p); err != nil {
+				t.Errorf("zero-hop transport-direct: %v", err)
+			}
+		})
 	}
 }

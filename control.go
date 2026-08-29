@@ -76,11 +76,14 @@ func BuildDiscoverReq(req DiscoverReq) (*Packet, error) {
 	return p, nil
 }
 
-// ParseDiscoverReq decodes a DISCOVER_REQ, for a node deciding whether
-// and how to answer.
+// ParseDiscoverReq decodes a direct, zero-hop DISCOVER_REQ, for a node
+// deciding whether and how to answer.
 func ParseDiscoverReq(p *Packet) (*DiscoverReq, error) {
 	if p.PayloadType() != PayloadTypeControl {
 		return nil, ErrNotControl
+	}
+	if !p.IsRouteDirect() || p.PathHashCount() != 0 {
+		return nil, ErrNotDiscoverReq
 	}
 	if len(p.Payload) < 6 || p.Payload[0]&ctlTypeMask != ctlNodeDiscoverReq {
 		return nil, ErrNotDiscoverReq
@@ -136,10 +139,13 @@ func BuildDiscoverResp(resp DiscoverResp, prefixOnly bool) (*Packet, error) {
 	return p, nil
 }
 
-// ParseDiscoverResp decodes a DISCOVER_RESP.
+// ParseDiscoverResp decodes a direct, zero-hop DISCOVER_RESP.
 func ParseDiscoverResp(p *Packet) (*DiscoverResp, error) {
 	if p.PayloadType() != PayloadTypeControl {
 		return nil, ErrNotControl
+	}
+	if !p.IsRouteDirect() || p.PathHashCount() != 0 {
+		return nil, ErrNotDiscoverResp
 	}
 	if len(p.Payload) < 6 || p.Payload[0]&ctlTypeMask != ctlNodeDiscoverResp {
 		return nil, ErrNotDiscoverResp
