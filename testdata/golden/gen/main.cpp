@@ -9,6 +9,7 @@
 
 #include <Packet.h>
 #include <Identity.h>
+#include <Mesh.h>
 #include <Utils.h>
 #include <helpers/AdvertDataHelpers.h>
 
@@ -25,7 +26,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <cstdint>
+#include <map>
 #include <random>
+#include <string>
 #include <vector>
 
 using mesh::Packet;
@@ -34,6 +37,24 @@ using mesh::LocalIdentity;
 using mesh::Utils;
 
 static std::mt19937 g_rng;
+static std::map<std::string, unsigned long> g_record_counts;
+static const char* g_manifest_path = NULL;
+
+#ifndef GENERATOR_SCHEMA
+#define GENERATOR_SCHEMA 1
+#endif
+#ifndef MESHCORE_VERSION
+#define MESHCORE_VERSION "unknown"
+#endif
+#ifndef REFERENCE_SOURCE_SHA256
+#define REFERENCE_SOURCE_SHA256 "unknown"
+#endif
+#ifndef GENERATOR_SOURCE_SHA256
+#define GENERATOR_SOURCE_SHA256 "unknown"
+#endif
+#ifndef ARDUINOLIBS_COMMIT
+#define ARDUINOLIBS_COMMIT "unknown"
+#endif
 
 static uint8_t rnd_byte() { return (uint8_t)(g_rng() & 0xFF); }
 static void rnd_bytes(uint8_t* dest, size_t n) {
@@ -50,8 +71,38 @@ static void put_hex(const uint8_t* b, int n) {
 static void field_hex(const char* name, const uint8_t* b, int n) {
   printf(",\"%s\":\"", name); put_hex(b, n); printf("\"");
 }
-static void open_rec(const char* test) { printf("{\"test\":\"%s\"", test); }
+static void open_rec(const char* test) {
+  g_record_counts[test]++;
+  printf("{\"test\":\"%s\"", test);
+}
 static void close_rec() { printf("}\n"); }
+
+// The manifest is deliberately separate from NDJSON: the Go consumer treats
+// every NDJSON line as a protocol assertion.  A sidecar lets reviewers audit
+// the provenance and shape of a corpus without weakening that strict schema.
+static void write_manifest(unsigned seed) {
+  if (g_manifest_path == NULL) return;
+  FILE* f = fopen(g_manifest_path, "w");
+  if (f == NULL) {
+    fprintf(stderr, "goldengen: cannot write manifest %s\n", g_manifest_path);
+    exit(2);
+  }
+  fprintf(f, "{\n");
+  fprintf(f, "  \"schema\": %d,\n", GENERATOR_SCHEMA);
+  fprintf(f, "  \"meshcore_version\": \"%s\",\n", MESHCORE_VERSION);
+  fprintf(f, "  \"seed\": %u,\n", seed);
+  fprintf(f, "  \"reference_source_sha256\": \"%s\",\n", REFERENCE_SOURCE_SHA256);
+  fprintf(f, "  \"generator_source_sha256\": \"%s\",\n", GENERATOR_SOURCE_SHA256);
+  fprintf(f, "  \"arduinolibs_commit\": \"%s\",\n", ARDUINOLIBS_COMMIT);
+  fprintf(f, "  \"record_counts\": {");
+  bool first = true;
+  for (const auto& entry : g_record_counts) {
+    fprintf(f, "%s\n    \"%s\": %lu", first ? "" : ",", entry.first.c_str(), entry.second);
+    first = false;
+  }
+  fprintf(f, "\n  }\n}\n");
+  fclose(f);
+}
 
 // ---- packets ---------------------------------------------------------
 
@@ -159,6 +210,97 @@ static void gen_packets_negative() {
   emit_parse_verdict(f, 255);
 }
 
+// Covers every accepted path-count encoding, independently of the header
+// cross-product above.  Random generation tends to revisit short paths; this
+// compact sweep pins each exact boundary (including 0, and 63/32/21 entries).
+static void gen_packets_path_boundaries() {
+  int n = 0;
+  for (int hash_size = 1; hash_size <= 3; hash_size++) {
+    const int max_count = MAX_PATH_SIZE / hash_size;
+    for (int hash_count = 0; hash_count <= max_count; hash_count++, n++) {
+      Packet p;
+      p.header = (uint8_t)((n & 3) | (((n >> 2) & 15) << PH_TYPE_SHIFT) |
+                           (((n >> 6) & 3) << PH_VER_SHIFT));
+      p.path_len = (uint8_t)(((hash_size - 1) << 6) | hash_count);
+      rnd_bytes(p.path, (size_t)hash_size * hash_count);
+      if (p.hasTransportCodes()) {
+        p.transport_codes[0] = (uint16_t)g_rng();
+        p.transport_codes[1] = (uint16_t)g_rng();
+      }
+      p.payload_len = (uint8_t)(1 + (n % 5));
+      rnd_bytes(p.payload, p.payload_len);
+      emit_packet_records(p);
+    }
+  }
+}
+
+// Mutate representative, known-valid frames one byte at a time.  Unlike the
+// seeded raw-frame sweep, these cases retain a clear cause: a failing vector
+// identifies whether a header, transport code, path descriptor, path byte or
+// payload byte changed the reference verdict/canonical form.
+static void emit_packet_mutations(const Packet& packet) {
+  uint8_t frame[MAX_TRANS_UNIT];
+  const int len = packet.writeTo(frame);
+
+  // Every prefix catches off-by-one parsing mistakes at all field boundaries.
+  for (int cut = 0; cut < len; cut++) emit_parse_verdict(frame, cut);
+
+  const int descriptor_offset = packet.hasTransportCodes() ? 5 : 1;
+  for (int bit = 0; bit < 8; bit++) {
+    uint8_t mutated[MAX_TRANS_UNIT];
+    memcpy(mutated, frame, len);
+    mutated[0] ^= (uint8_t)(1 << bit);
+    emit_parse_verdict(mutated, len);
+  }
+  // Every descriptor bit, plus both reserved four-byte encodings.
+  for (int bit = 0; bit < 8; bit++) {
+    uint8_t mutated[MAX_TRANS_UNIT];
+    memcpy(mutated, frame, len);
+    mutated[descriptor_offset] ^= (uint8_t)(1 << bit);
+    emit_parse_verdict(mutated, len);
+  }
+  for (uint8_t reserved : {uint8_t(0xC0), uint8_t(0xC1), uint8_t(0xFF)}) {
+    uint8_t mutated[MAX_TRANS_UNIT];
+    memcpy(mutated, frame, len);
+    mutated[descriptor_offset] = reserved;
+    emit_parse_verdict(mutated, len);
+  }
+
+  // Walk every remaining byte once.  Accepted payload mutations also produce
+  // round-trip and hash assertions through emit_parse_verdict().
+  for (int off = 1; off < len; off++) {
+    if (off == descriptor_offset) continue;
+    uint8_t mutated[MAX_TRANS_UNIT];
+    memcpy(mutated, frame, len);
+    mutated[off] ^= (uint8_t)(1 << (off & 7));
+    emit_parse_verdict(mutated, len);
+  }
+}
+
+static void gen_packets_mutation_matrix() {
+  static const uint8_t PATH_LENS[] = {0x00, 0x03, 0x42, 0x82, 0x3F, 0x60, 0x95};
+  static const int PAYLOAD_LENS[] = {1, 15, 16, 17, MAX_PACKET_PAYLOAD};
+
+  int n = 0;
+  for (uint8_t path_len : PATH_LENS) {
+    for (int route = 0; route <= 3; route++) {
+      Packet p;
+      p.header = (uint8_t)(route | (((n * 5) & 15) << PH_TYPE_SHIFT) |
+                           (((n >> 1) & 3) << PH_VER_SHIFT));
+      p.path_len = path_len;
+      rnd_bytes(p.path, (size_t)((path_len >> 6) + 1) * (path_len & 63));
+      if (p.hasTransportCodes()) {
+        p.transport_codes[0] = (uint16_t)g_rng();
+        p.transport_codes[1] = (uint16_t)g_rng();
+      }
+      p.payload_len = (uint8_t)PAYLOAD_LENS[n % (sizeof(PAYLOAD_LENS) / sizeof(PAYLOAD_LENS[0]))];
+      rnd_bytes(p.payload, p.payload_len);
+      emit_packet_mutations(p);
+      n++;
+    }
+  }
+}
+
 static void gen_packets_fuzz(int count) {
   uint8_t f[MAX_TRANS_UNIT];
   for (int i = 0; i < count; i++) {
@@ -238,7 +380,7 @@ static void gen_crypto(const std::vector<LocalIdentity>& ids) {
   }
 
   // encrypt-then-MAC, and MAC-then-decrypt with recorded verdicts
-  static const int PLAINLEN[] = {1, 15, 16, 17, 32, 100, 168};
+  static const int PLAINLEN[] = {0, 1, 15, 16, 17, 31, 32, 33, 167, 168};
   for (int s = 0; s < 3; s++) {
     uint8_t secret[PUB_KEY_SIZE];
     rnd_bytes(secret, sizeof(secret));
@@ -264,65 +406,181 @@ static void gen_crypto(const std::vector<LocalIdentity>& ids) {
         close_rec();
       };
       emit_mtd(secret, sealed, sealed_len);
-      if (pl % 2 == s % 2) {  // subsample the negatives
+      // Mutate every MAC/cipher byte rather than sampling one of each.  The
+      // full loop pins boundaries at every block and makes an accidentally
+      // unauthenticated byte immediately visible in the corpus.
+      for (int off = 0; off < sealed_len; off++) {
         uint8_t bad[2 + 176];
         memcpy(bad, sealed, (size_t)sealed_len);
-        bad[0] ^= 0x01;                       // MAC bit
+        bad[off] ^= (uint8_t)(1 << (off & 7));
         emit_mtd(secret, bad, sealed_len);
-        bad[0] ^= 0x01;
-        bad[sealed_len - 1] ^= 0x10;          // ciphertext bit
-        emit_mtd(secret, bad, sealed_len);
-        emit_mtd(secret, sealed, 2);          // nothing after the MAC
-        uint8_t wrong[PUB_KEY_SIZE];
-        memcpy(wrong, secret, sizeof(wrong));
-        wrong[17] ^= 0xFF;                    // MAC keyed beyond CIPHER_KEY_SIZE
-        emit_mtd(wrong, sealed, sealed_len);
       }
+      for (int short_len = 0; short_len <= CIPHER_MAC_SIZE; short_len++) {
+        emit_mtd(secret, sealed, short_len);
+      }
+      uint8_t wrong[PUB_KEY_SIZE];
+      memcpy(wrong, secret, sizeof(wrong));
+      wrong[0] ^= 0xFF;                       // cipher and MAC key material
+      emit_mtd(wrong, sealed, sealed_len);
+      memcpy(wrong, secret, sizeof(wrong));
+      wrong[17] ^= 0xFF;                      // MAC keyed beyond CIPHER_KEY_SIZE
+      emit_mtd(wrong, sealed, sealed_len);
     }
   }
 }
 
-// ---- path returns ----------------------------------------------------
+// ---- host-side Mesh probe --------------------------------------------
 
-// Emits a path_return record: the payload as Mesh::createPathReturn
-// builds it, and the fields as the Mesh::onRecvPacket receiver extracts
-// them (including block padding in extra). The verdict is measured by
-// actually running the receiver steps.
-static void emit_path_return(const uint8_t* secret, const uint8_t* payload, int payload_len) {
-  open_rec("path_return");
-  field_hex("secret", secret, PUB_KEY_SIZE);
-  field_hex("payload", payload, payload_len);
+// The earlier generator copied the PATH receiver logic from Mesh.cpp.  That
+// was useful to bootstrap this corpus, but a copied policy can drift in the
+// same direction as the Go code it is meant to validate.  The probe below
+// links Mesh.cpp and Dispatcher.cpp unmodified, giving their constructors the
+// smallest possible host doubles.  It exercises both the real builders and
+// the real receiver callbacks without pretending to emulate a radio.
+struct ProbeMillis final : mesh::MillisecondClock {
+  unsigned long now = 1000;
+  unsigned long getMillis() override { return now; }
+};
 
-  uint8_t data[MAX_PACKET_PAYLOAD];
-  bool ok = payload_len > 2 + CIPHER_MAC_SIZE;
-  int len = 0;
-  if (ok) {
-    len = Utils::MACThenDecrypt(secret, data, payload + 2, payload_len - 2);
-    ok = len > 0;
+struct ProbeRTC final : mesh::RTCClock {
+  uint32_t now = 1765000000u;
+  uint32_t getCurrentTime() override { return now; }
+  void setCurrentTime(uint32_t value) override { now = value; }
+};
+
+struct ProbeRadio final : mesh::Radio {
+  int recvRaw(uint8_t*, int) override { return 0; }
+  uint32_t getEstAirtimeFor(int) override { return 1; }
+  float packetScore(float, int) override { return 0; }
+  bool startSendRaw(const uint8_t*, int) override { return true; }
+  bool isSendComplete() override { return true; }
+  void onSendFinished() override { }
+  bool isInRecvMode() const override { return true; }
+};
+
+struct ProbePackets final : mesh::PacketManager {
+  std::vector<Packet*> owned;
+  ~ProbePackets() {
+    for (Packet* p : owned) delete p;
   }
-  int k = 0;
-  uint8_t path_len = 0;
-  if (ok) {
-    path_len = data[k++];
-#if MESHCORE_MINOR >= 17
-    ok = Packet::isValidPathLen(path_len);  // guard added in firmware 1.17
-#endif
+  Packet* allocNew() override {
+    Packet* p = new Packet();
+    owned.push_back(p);
+    return p;
   }
-  if (ok) {
-    uint8_t hash_size = (path_len >> 6) + 1;
-    uint8_t hash_count = path_len & 63;
-    const uint8_t* path = &data[k]; k += hash_size * hash_count;
-    ok = k + 1 <= len;
-    if (ok) {
-      uint8_t extra_type = data[k++] & 0x0F;
-      printf(",\"valid\":true,\"path_len\":%u,\"extra_type\":%u", path_len, extra_type);
-      field_hex("path", path, hash_size * hash_count);
-      field_hex("extra", &data[k], len - k);
-      close_rec();
-      return;
+  void free(Packet* p) override {
+    for (auto it = owned.begin(); it != owned.end(); ++it) {
+      if (*it == p) {
+        delete p;
+        owned.erase(it);
+        return;
+      }
     }
   }
-  printf(",\"valid\":false");
+  void queueOutbound(Packet*, uint8_t, uint32_t) override { }
+  Packet* getNextOutbound(uint32_t) override { return NULL; }
+  int getOutboundCount(uint32_t) const override { return 0; }
+  int getOutboundTotal() const override { return 0; }
+  int getFreeCount() const override { return 99; }
+  Packet* getOutboundByIdx(int) override { return NULL; }
+  Packet* removeOutboundByIdx(int) override { return NULL; }
+  void queueInbound(Packet*, uint32_t) override { }
+  Packet* getNextInbound(uint32_t) override { return NULL; }
+};
+
+struct ProbeTables final : mesh::MeshTables {
+  bool seen = false;
+#if MESHCORE_MINOR >= 17
+  bool wasSeen(const Packet*) override { return seen; }
+  void markSeen(const Packet*) override { seen = true; }
+#else
+  // Before 1.17 MeshTables exposed a combined hasSeen() hook.  The old
+  // receiver does not mark ordinary inbound packets itself, so returning
+  // false is the host equivalent of a first observation.
+  bool hasSeen(const Packet*) override { return false; }
+#endif
+  void clear(const Packet*) override { seen = false; }
+  void reset() { seen = false; }
+};
+
+struct ProbeRuntime {
+  ProbeMillis millis;
+  ProbeRTC rtc;
+  ProbeRadio radio;
+  ProbePackets packets;
+  ProbeTables tables;
+};
+
+class ProbeMesh final : public mesh::Mesh {
+ public:
+  struct PathEvent {
+    bool received = false;
+    uint8_t path_len = 0;
+    uint8_t extra_type = 0;
+    std::vector<uint8_t> path;
+    std::vector<uint8_t> extra;
+  } path_event;
+
+  ProbeMesh(ProbeRuntime& runtime, mesh::RNG& rng)
+      : Mesh(runtime.radio, runtime.millis, rng, runtime.rtc, runtime.packets, runtime.tables),
+        runtime_(&runtime) { }
+
+  void setSelf(const LocalIdentity& id) { self_id = id; }
+  void setPeer(const LocalIdentity& id, const uint8_t* secret) {
+    peer_hash_ = id.pub_key[0];
+    memcpy(peer_secret_, secret, PUB_KEY_SIZE);
+    has_peer_ = true;
+  }
+  void resetReceive() {
+    runtime_->tables.reset();
+    path_event = PathEvent{};
+  }
+  mesh::DispatcherAction receive(Packet* packet) { return onRecvPacket(packet); }
+
+ protected:
+  int searchPeersByHash(const uint8_t* hash) override {
+    return has_peer_ && hash[0] == peer_hash_ ? 1 : 0;
+  }
+  void getPeerSharedSecret(uint8_t* dest_secret, int) override {
+    memcpy(dest_secret, peer_secret_, PUB_KEY_SIZE);
+  }
+  bool onPeerPathRecv(Packet*, int, const uint8_t*, uint8_t* path, uint8_t path_len,
+                      uint8_t extra_type, uint8_t* extra, uint8_t extra_len) override {
+    const int path_bytes = ((path_len >> 6) + 1) * (path_len & 63);
+    path_event.received = true;
+    path_event.path_len = path_len;
+    path_event.extra_type = extra_type;
+    path_event.path.assign(path, path + path_bytes);
+    path_event.extra.assign(extra, extra + extra_len);
+    return false;
+  }
+
+ private:
+  ProbeRuntime* runtime_;
+  bool has_peer_ = false;
+  uint8_t peer_hash_ = 0;
+  uint8_t peer_secret_[PUB_KEY_SIZE] = {};
+};
+
+// ---- path returns ----------------------------------------------------
+
+// Emits a path_return record by passing the encrypted payload through the
+// reference Mesh::onRecvPacket implementation.  The extracted callback data
+// therefore follows the exact receiver policy of the tagged firmware.
+static void emit_path_return(ProbeMesh& receiver, const uint8_t* secret, Packet* packet) {
+  open_rec("path_return");
+  field_hex("secret", secret, PUB_KEY_SIZE);
+  field_hex("payload", packet->payload, packet->payload_len);
+
+  receiver.resetReceive();
+  receiver.receive(packet);
+  const ProbeMesh::PathEvent& event = receiver.path_event;
+  printf(",\"valid\":%s", event.received ? "true" : "false");
+  if (event.received) {
+    printf(",\"path_len\":%u,\"extra_type\":%u", event.path_len, event.extra_type);
+    field_hex("path", event.path.data(), (int)event.path.size());
+    field_hex("extra", event.extra.data(), (int)event.extra.size());
+  }
   close_rec();
 }
 
@@ -333,46 +591,49 @@ static void gen_path_returns(const std::vector<LocalIdentity>& ids) {
     {3, 0},                     // 3×1-byte hashes, filler branch
     {3, 25},
     {(uint8_t)((1 << 6) | 2), 7},  // 2×2-byte hashes
+    {(uint8_t)((2 << 6) | 2), 7},  // 2×3-byte hashes
     {40, 0},                    // long path, filler
+    {63, 1},                    // maximum 1-byte path
+    {(uint8_t)((1 << 6) | 32), 1},  // maximum 2-byte path
+    {(uint8_t)((2 << 6) | 21), 1},  // maximum 3-byte path
   };
+
+  ProbeRuntime sender_runtime, receiver_runtime;
+  DetRNG sender_rng, receiver_rng;
+  ProbeMesh sender(sender_runtime, sender_rng);
+  ProbeMesh receiver(receiver_runtime, receiver_rng);
+  sender.setSelf(ids[1]);
+  receiver.setSelf(ids[0]);
 
   int n = 0;
   for (const Variant& v : V) {
     uint8_t secret[PUB_KEY_SIZE];
-    ids[n % ids.size()].calcSharedSecret(secret, ids[(n + 1) % ids.size()].pub_key);
+    ids[0].calcSharedSecret(secret, ids[1].pub_key);
     n++;
+    receiver.setPeer(ids[1], secret);
 
     uint8_t hash_size = (v.path_len >> 6) + 1;
     uint8_t hash_count = v.path_len & 63;
     uint8_t path[MAX_PATH_SIZE];
     rnd_bytes(path, (size_t)hash_size * hash_count);
 
-    // Mirror Mesh::createPathReturn.
-    uint8_t data[MAX_PACKET_PAYLOAD];
-    int data_len = 0;
-    data[data_len++] = v.path_len;
-    memcpy(&data[data_len], path, hash_size * hash_count); data_len += hash_size * hash_count;
-    if (v.extra_len > 0) {
-      data[data_len++] = (uint8_t)(0x01 + (n % 3));
-      rnd_bytes(&data[data_len], (size_t)v.extra_len); data_len += v.extra_len;
-    } else {
-      data[data_len++] = 0xFF;
-      rnd_bytes(&data[data_len], 4); data_len += 4;
+    uint8_t extra[MAX_PACKET_PAYLOAD];
+    rnd_bytes(extra, (size_t)v.extra_len);
+    Packet* built = sender.createPathReturn(receiver.self_id.pub_key, secret, path, v.path_len,
+                                             (uint8_t)(0x01 + (n % 3)), extra, v.extra_len);
+    if (built == NULL) {
+      fprintf(stderr, "goldengen: Mesh::createPathReturn unexpectedly refused a boundary case\n");
+      exit(2);
     }
-
-    uint8_t payload[MAX_PACKET_PAYLOAD];
-    int len = 0;
-    payload[len++] = rnd_byte();  // dest hash
-    payload[len++] = rnd_byte();  // src hash
-    len += Utils::encryptThenMAC(secret, &payload[len], data, data_len);
-
-    emit_path_return(secret, payload, len);
+    built->header &= ~PH_ROUTE_MASK;
+    built->header |= ROUTE_TYPE_FLOOD;
+    emit_path_return(receiver, secret, built);
 
     // Tampered MAC must fail.
-    uint8_t bad[MAX_PACKET_PAYLOAD];
-    memcpy(bad, payload, (size_t)len);
-    bad[2] ^= 0x01;
-    emit_path_return(secret, bad, len);
+    Packet bad = *built;
+    bad.payload[2] ^= 0x01;
+    emit_path_return(receiver, secret, &bad);
+    sender.releasePacket(built);
   }
 
   // A well-sealed PATH whose inner descriptor is the reserved hash
@@ -384,15 +645,213 @@ static void gen_path_returns(const std::vector<LocalIdentity>& ids) {
 #if MESHCORE_MINOR >= 17
   {
     uint8_t secret[PUB_KEY_SIZE];
-    rnd_bytes(secret, sizeof(secret));
-    uint8_t data[8] = {0xC1, 1, 2, 3, 4, 5, 6, 7};
-    uint8_t payload[MAX_PACKET_PAYLOAD];
-    int len = 2;
-    payload[0] = 0x0A; payload[1] = 0x0B;
-    len += Utils::encryptThenMAC(secret, &payload[len], data, sizeof(data));
-    emit_path_return(secret, payload, len);
+    ids[0].calcSharedSecret(secret, ids[1].pub_key);
+    receiver.setPeer(ids[1], secret);
+    uint8_t path[4] = {1, 2, 3, 4};
+    uint8_t extra[1] = {5};
+    Packet* built = sender.createPathReturn(receiver.self_id.pub_key, secret, path, 0xC1, 1, extra, 1);
+    if (built == NULL) {
+      fprintf(stderr, "goldengen: Mesh::createPathReturn unexpectedly refused reserved path descriptor\n");
+      exit(2);
+    }
+    built->header &= ~PH_ROUTE_MASK;
+    built->header |= ROUTE_TYPE_FLOOD;
+    emit_path_return(receiver, secret, built);
+    sender.releasePacket(built);
   }
 #endif
+}
+
+// ---- Mesh builders ---------------------------------------------------
+
+// These records come from Mesh's public builders rather than a local layout
+// transcription.  They deliberately compare payloads, not route bits: Mesh
+// leaves a freshly built packet in transport-flood mode until sendFlood or
+// sendDirect assigns the route, while the Go API makes FLOOD its safe default.
+static void open_mesh_builder(const char* kind, uint8_t ptype, const Packet* packet) {
+  open_rec("mesh_builder");
+  printf(",\"kind\":\"%s\",\"ptype\":%u", kind, ptype);
+  field_hex("payload", packet->payload, packet->payload_len);
+}
+
+static void gen_mesh_builders(const std::vector<LocalIdentity>& ids) {
+  ProbeRuntime runtime;
+  DetRNG rng;
+  ProbeMesh mesh(runtime, rng);
+  mesh.setSelf(ids[0]);
+
+  const Identity dest(ids[1].pub_key);
+  uint8_t secret[PUB_KEY_SIZE];
+  ids[0].calcSharedSecret(secret, ids[1].pub_key);
+
+  // Addressed datagrams at every AES boundary and the largest accepted clear
+  // payload.  All three legal payload types share a layout but are recorded
+  // independently so a future type-specific branch cannot hide here.
+  static const uint8_t DATA_TYPES[] = {
+    PAYLOAD_TYPE_REQ, PAYLOAD_TYPE_RESPONSE, PAYLOAD_TYPE_TXT_MSG,
+  };
+  static const int DATA_LENS[] = {0, 1, 15, 16, 17, 167};
+  for (uint8_t type : DATA_TYPES) {
+    for (int len : DATA_LENS) {
+      uint8_t data[167];
+      rnd_bytes(data, (size_t)len);
+      Packet* p = mesh.createDatagram(type, dest, secret, data, len);
+      if (p == NULL) {
+        fprintf(stderr, "goldengen: Mesh::createDatagram refused valid input\n");
+        exit(2);
+      }
+      open_mesh_builder("datagram", type, p);
+      field_hex("dest", dest.pub_key, PATH_HASH_SIZE);
+      field_hex("src", ids[0].pub_key, PATH_HASH_SIZE);
+      field_hex("secret", secret, PUB_KEY_SIZE);
+      field_hex("data", data, len);
+      close_rec();
+      mesh.releasePacket(p);
+    }
+  }
+
+  // Anonymous requests do not depend on Mesh::self_id; their clear sender
+  // key comes from the explicit LocalIdentity argument.
+  {
+    const Identity anon_dest(ids[3].pub_key);
+    uint8_t anon_secret[PUB_KEY_SIZE];
+    ids[2].calcSharedSecret(anon_secret, ids[3].pub_key);
+    static const int ANON_LENS[] = {0, 1, 15, 16, 17, 135};
+    for (int len : ANON_LENS) {
+      uint8_t data[135];
+      rnd_bytes(data, (size_t)len);
+      Packet* p = mesh.createAnonDatagram(PAYLOAD_TYPE_ANON_REQ, ids[2], anon_dest,
+                                          anon_secret, data, len);
+      if (p == NULL) {
+        fprintf(stderr, "goldengen: Mesh::createAnonDatagram refused valid input\n");
+        exit(2);
+      }
+      open_mesh_builder("anon", PAYLOAD_TYPE_ANON_REQ, p);
+      field_hex("dest", anon_dest.pub_key, PATH_HASH_SIZE);
+      field_hex("sender_pub", ids[2].pub_key, PUB_KEY_SIZE);
+      field_hex("secret", anon_secret, PUB_KEY_SIZE);
+      field_hex("data", data, len);
+      close_rec();
+      mesh.releasePacket(p);
+    }
+  }
+
+  // Group channels exercise the real one-byte channel hash and both legal
+  // group types.  16-byte and 32-byte PSKs differ only in the MAC key tail.
+  static const int PSK_LENS[] = {16, 32};
+  static const uint8_t GROUP_TYPES[] = {PAYLOAD_TYPE_GRP_TXT, PAYLOAD_TYPE_GRP_DATA};
+  for (int psk_len : PSK_LENS) {
+    uint8_t psk[32];
+    rnd_bytes(psk, (size_t)psk_len);
+    mesh::GroupChannel channel{};
+    Utils::sha256(channel.hash, PATH_HASH_SIZE, psk, psk_len);
+    memcpy(channel.secret, psk, psk_len);
+    for (uint8_t type : GROUP_TYPES) {
+      uint8_t data[167];
+      const int len = type == PAYLOAD_TYPE_GRP_TXT ? 17 : 167;
+      rnd_bytes(data, (size_t)len);
+      Packet* p = mesh.createGroupDatagram(type, channel, data, len);
+      if (p == NULL) {
+        fprintf(stderr, "goldengen: Mesh::createGroupDatagram refused valid input\n");
+        exit(2);
+      }
+      open_mesh_builder("group", type, p);
+      field_hex("psk", psk, psk_len);
+      field_hex("data", data, len);
+      close_rec();
+      mesh.releasePacket(p);
+    }
+  }
+
+  // PATH records avoid the random filler branch; that branch is covered by
+  // the receiver vectors above, while these vectors can assert byte equality
+  // for the Go builder.
+  static const uint8_t PATH_LENS[] = {0x00, 0x03, 0x42, 0x82, 0x3F, 0x60, 0x95};
+  for (uint8_t path_len : PATH_LENS) {
+    const int path_bytes = ((path_len >> 6) + 1) * (path_len & 63);
+    uint8_t path[MAX_PATH_SIZE], extra[8];
+    rnd_bytes(path, path_bytes);
+    rnd_bytes(extra, sizeof(extra));
+    Packet* p = mesh.createPathReturn(dest.pub_key, secret, path, path_len, 0xA2, extra, sizeof(extra));
+    if (p == NULL) {
+      fprintf(stderr, "goldengen: Mesh::createPathReturn refused valid input\n");
+      exit(2);
+    }
+    open_mesh_builder("path", PAYLOAD_TYPE_PATH, p);
+    field_hex("dest", dest.pub_key, PATH_HASH_SIZE);
+    field_hex("src", ids[0].pub_key, PATH_HASH_SIZE);
+    field_hex("secret", secret, PUB_KEY_SIZE);
+    printf(",\"path_len\":%u,\"extra_type\":%u", path_len, 0xA2);
+    field_hex("path", path, path_bytes);
+    field_hex("extra", extra, sizeof(extra));
+    close_rec();
+    mesh.releasePacket(p);
+  }
+
+  static const int OPAQUE_LENS[] = {1, 4, 6, MAX_PACKET_PAYLOAD};
+  for (int len : OPAQUE_LENS) {
+    uint8_t data[MAX_PACKET_PAYLOAD];
+    rnd_bytes(data, (size_t)len);
+
+#if MESHCORE_MINOR >= 16
+    Packet* ack = mesh.createAck(data, len);
+    open_mesh_builder("ack", PAYLOAD_TYPE_ACK, ack);
+    field_hex("data", data, len);
+    close_rec();
+    mesh.releasePacket(ack);
+
+    // MULTIPART prepends one byte.  MeshCore's current implementation does
+    // not guard this addition, so keep the differential vector within the
+    // transmittable limit instead of normalising an oversized firmware Packet.
+    const int multi_len = len == MAX_PACKET_PAYLOAD ? MAX_PACKET_PAYLOAD - 1 : len;
+    Packet* multi = mesh.createMultiAck(data, multi_len, (uint8_t)(multi_len & 0x0F));
+    open_mesh_builder("multi_ack", PAYLOAD_TYPE_MULTIPART, multi);
+    field_hex("data", data, multi_len);
+    printf(",\"remaining\":%u", (unsigned)(multi_len & 0x0F));
+    close_rec();
+    mesh.releasePacket(multi);
+#else
+    if (len == 4) {
+      uint32_t ack_crc;
+      memcpy(&ack_crc, data, sizeof(ack_crc));
+      Packet* ack = mesh.createAck(ack_crc);
+      open_mesh_builder("ack", PAYLOAD_TYPE_ACK, ack);
+      field_hex("data", data, len);
+      close_rec();
+      mesh.releasePacket(ack);
+
+      Packet* multi = mesh.createMultiAck(ack_crc, 4);
+      open_mesh_builder("multi_ack", PAYLOAD_TYPE_MULTIPART, multi);
+      field_hex("data", data, len);
+      printf(",\"remaining\":4");
+      close_rec();
+      mesh.releasePacket(multi);
+    }
+#endif
+
+    Packet* raw = mesh.createRawData(data, len);
+    open_mesh_builder("raw", PAYLOAD_TYPE_RAW_CUSTOM, raw);
+    field_hex("data", data, len);
+    close_rec();
+    mesh.releasePacket(raw);
+
+    Packet* control = mesh.createControlData(data, len);
+    open_mesh_builder("control", PAYLOAD_TYPE_CONTROL, control);
+    field_hex("data", data, len);
+    close_rec();
+    mesh.releasePacket(control);
+  }
+
+  static const uint8_t TRACE_FLAGS[] = {0, 1, 2, 3, 0xFF};
+  for (uint8_t flags : TRACE_FLAGS) {
+    const uint32_t tag = (uint32_t)g_rng();
+    const uint32_t auth = (uint32_t)g_rng();
+    Packet* trace = mesh.createTrace(tag, auth, flags);
+    open_mesh_builder("trace", PAYLOAD_TYPE_TRACE, trace);
+    printf(",\"tag\":%u,\"auth_code\":%u,\"flags\":%u", tag, auth, flags);
+    close_rec();
+    mesh.releasePacket(trace);
+  }
 }
 
 // ---- group channels --------------------------------------------------
@@ -495,6 +954,24 @@ static void gen_adverts(const std::vector<LocalIdentity>& ids) {
     b.setFeat2(0xFFFF);
     builders.push_back(b);
   }
+  {
+    AdvertDataBuilder b(ADV_TYPE_SENSOR, "edge", -90.0, 180.0);
+    b.setFeat1(0x0001);
+    b.setFeat2(0x8000);
+    builders.push_back(b);
+  }
+  {
+    AdvertDataBuilder b(ADV_TYPE_SENSOR, "edge", 90.0, -180.0);
+    b.setFeat1(0xFFFF);
+    b.setFeat2(0x0001);
+    builders.push_back(b);
+  }
+  // Types 5..15 are reserved today, yet the low nibble is deliberately
+  // carried through by both builder and parser.  Pin that forwards-compatible
+  // behaviour instead of assuming only the currently named node types exist.
+  for (uint8_t type = 0; type <= 15; type++) {
+    builders.push_back(AdvertDataBuilder(type, "t"));
+  }
 
   static const uint32_t TS[] = {0, 1, 0x7FFFFFFFu, 0xFFFFFFFFu, 1765000000u};
 
@@ -591,6 +1068,24 @@ static void gen_adverts(const std::vector<LocalIdentity>& ids) {
     d[5] = 'd';
     emit_advert_appdata(d, 6, false);
   }
+
+  // Every optional-field bitmap, at every structural truncation point.  The
+  // bytes are deliberately arbitrary: the parser's job is framing and
+  // little-endian extraction, not deciding whether coordinates or feature
+  // values look plausible.  Name-bearing variants also include a one-byte
+  // name, so both the empty-name and non-empty-name paths are represented.
+  for (uint8_t bitmap = 0; bitmap < 16; bitmap++) {
+    uint8_t d[MAX_ADVERT_DATA_SIZE];
+    d[0] = (uint8_t)(ADV_TYPE_CHAT | (bitmap << 4));
+    const int fixed_len = 1 + ((bitmap & 1) ? 8 : 0) + ((bitmap & 2) ? 2 : 0) +
+                          ((bitmap & 4) ? 2 : 0);
+    const int complete_len = fixed_len + ((bitmap & 8) ? 1 : 0);
+    for (int i = 1; i < complete_len; i++) d[i] = (uint8_t)(0x11 + bitmap * 13 + i);
+    if (bitmap & 8) d[complete_len - 1] = (uint8_t)('a' + bitmap);
+    for (int len = 0; len <= complete_len; len++) {
+      emit_advert_appdata(d, len, false);
+    }
+  }
 }
 
 // ----------------------------------------------------------------------
@@ -632,6 +1127,12 @@ static void gen_ack_crc(const std::vector<LocalIdentity>& ids) {
 int main(int argc, char** argv) {
   unsigned seed = 42;
   if (argc > 1) seed = (unsigned)strtoul(argv[1], nullptr, 10);
+  if (argc == 4 && strcmp(argv[2], "--manifest") == 0) {
+    g_manifest_path = argv[3];
+  } else if (argc != 1 && argc != 2) {
+    fprintf(stderr, "usage: %s [seed] [--manifest path]\n", argv[0]);
+    return 2;
+  }
   g_rng.seed(seed);
 
   DetRNG det;
@@ -640,11 +1141,15 @@ int main(int argc, char** argv) {
 
   gen_packets_structural();
   gen_packets_negative();
+  gen_packets_path_boundaries();
+  gen_packets_mutation_matrix();
   gen_packets_fuzz(400);
   gen_crypto(ids);
   gen_adverts(ids);
   gen_path_returns(ids);
+  gen_mesh_builders(ids);
   gen_channels();
   gen_ack_crc(ids);
+  write_manifest(seed);
   return 0;
 }

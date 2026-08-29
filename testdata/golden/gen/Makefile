@@ -25,15 +25,25 @@ CRY = third_party/arduinolibs/libraries/Crypto
 
 BIN = goldengen-$(VERSION)
 OUT = ../mc-$(VERSION)-seed$(SEED).ndjson.gz
+MANIFEST = ../mc-$(VERSION)-seed$(SEED).manifest.json
 
 CXX      ?= g++
 CXXFLAGS ?= -std=c++17 -O2 -Wall -Wno-unused-variable
-# The receiver's PATH-descriptor validation was added in firmware 1.17;
-# MESHCORE_MINOR lets the transcribed receiver match the target version.
+# The tagged source trees are archives, not Git checkouts.  Hash the exact
+# linked sources so each sidecar manifest remains independently auditable.
+REFERENCE_SOURCE_SHA256 = $(shell find $(MESHCORE)/src $(MESHCORE)/lib/ed25519 -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
+GENERATOR_SOURCE_SHA256 = $(shell sha256sum main.cpp rng_stub.cpp | sha256sum | cut -d' ' -f1)
 MC_MINOR  = $(shell echo $(VERSION) | cut -d. -f2)
-INCLUDES  = -I$(CRY) -I$(MESHCORE)/src -I$(MESHCORE)/lib/ed25519 -Ishim -DMESHCORE_MINOR=$(MC_MINOR)
+INCLUDES  = -I$(CRY) -I$(MESHCORE)/src -I$(MESHCORE)/lib/ed25519 -Ishim \
+  -DMESHCORE_MINOR=$(MC_MINOR) -DGENERATOR_SCHEMA=2 \
+  -DMESHCORE_VERSION=\"$(VERSION)\" \
+  -DREFERENCE_SOURCE_SHA256=\"$(REFERENCE_SOURCE_SHA256)\" \
+  -DGENERATOR_SOURCE_SHA256=\"$(GENERATOR_SOURCE_SHA256)\" \
+  -DARDUINOLIBS_COMMIT=\"$(ARDUINOLIBS_COMMIT)\"
 
 SRCS = main.cpp rng_stub.cpp \
+  $(MESHCORE)/src/Dispatcher.cpp \
+  $(MESHCORE)/src/Mesh.cpp \
   $(MESHCORE)/src/Packet.cpp \
   $(MESHCORE)/src/Identity.cpp \
   $(MESHCORE)/src/Utils.cpp \
@@ -54,7 +64,7 @@ $(CRY):
 .PHONY: corpus coverage clean
 
 corpus: $(BIN)
-	./$(BIN) $(SEED) | gzip -9n > $(OUT)
+	./$(BIN) $(SEED) --manifest $(MANIFEST) | gzip -9n > $(OUT)
 	@gzip -cd $(OUT) | wc -l | xargs echo "$(OUT) records:"
 
 # Branch coverage of the reference sources while generating — the
@@ -64,7 +74,7 @@ corpus: $(BIN)
 coverage: $(CRY)
 	$(CXX) $(CXXFLAGS) --coverage $(INCLUDES) -o $(BIN)-cov $(SRCS)
 	./$(BIN)-cov $(SEED) > /dev/null
-	@for f in Packet Identity Utils AdvertDataHelpers; do \
+	@for f in Packet Identity Utils AdvertDataHelpers Mesh Dispatcher; do \
 	  gcov -b $(BIN)-cov-$$f.gcno 2>/dev/null | grep -A3 "^File.*$$f.cpp'"; done
 	@rm -f *.gcov
 

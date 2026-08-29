@@ -5,7 +5,10 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -27,7 +30,19 @@ type goldenRecord struct {
 	In        string `json:"in"`
 	Out       string `json:"out"`
 	Payload   string `json:"payload"`
+	Data      string `json:"data"`
 	Valid     *bool  `json:"valid"`
+
+	// mesh_builder fields — public Mesh.cpp builder inputs and output.
+	Kind      string `json:"kind"`
+	PType     uint8  `json:"ptype"`
+	Dest      string `json:"dest"`
+	Src       string `json:"src"`
+	SenderPub string `json:"sender_pub"`
+	Remaining uint8  `json:"remaining"`
+	Tag       uint32 `json:"tag"`
+	AuthCode  uint32 `json:"auth_code"`
+	Flags     uint8  `json:"flags"`
 
 	// path_return fields — the reference receiver's own extraction.
 	PathLen   *uint8 `json:"path_len"`
@@ -49,6 +64,15 @@ type goldenRecord struct {
 	Feat1   uint16 `json:"feat1"`
 	Feat2   uint16 `json:"feat2"`
 	NameHex string `json:"name_hex"`
+}
+
+// goldenManifest is the auditable sidecar emitted with every generated
+// corpus. It intentionally does not travel in NDJSON: every NDJSON line is a
+// protocol assertion, while this describes the exact reference build that
+// made those assertions.
+type goldenManifest struct {
+	Schema       int            `json:"schema"`
+	RecordCounts map[string]int `json:"record_counts"`
 }
 
 // wantValid reads the record's verdict; a missing valid field means true.
@@ -82,6 +106,52 @@ func TestGoldenVectors(t *testing.T) {
 				runGolden(t, n, &rec)
 			}
 			t.Logf("%d vectors replayed", n)
+		})
+	}
+}
+
+func TestGoldenManifests(t *testing.T) {
+	var files []string
+	for _, pat := range []string{"*.ndjson", "*.ndjson.gz"} {
+		m, err := filepath.Glob(filepath.Join("testdata", "golden", pat))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, m...)
+	}
+	if len(files) == 0 {
+		t.Skip("no golden vectors in testdata/golden yet")
+	}
+
+	for _, corpus := range files {
+		t.Run(filepath.Base(corpus), func(t *testing.T) {
+			base := strings.TrimSuffix(strings.TrimSuffix(corpus, ".gz"), ".ndjson")
+			manifestPath := base + ".manifest.json"
+			data, err := os.ReadFile(manifestPath)
+			if err != nil {
+				t.Fatalf("read manifest %s: %v", manifestPath, err)
+			}
+			var manifest goldenManifest
+			if err := json.Unmarshal(data, &manifest); err != nil {
+				t.Fatalf("decode manifest %s: %v", manifestPath, err)
+			}
+			if manifest.Schema != 2 {
+				t.Fatalf("manifest schema = %d, want 2", manifest.Schema)
+			}
+
+			got := make(map[string]int)
+			for line := range ndjsonLines(t, corpus) {
+				var rec struct {
+					Test string `json:"test"`
+				}
+				if err := json.Unmarshal(line, &rec); err != nil {
+					t.Fatalf("decode corpus record for manifest: %v", err)
+				}
+				got[rec.Test]++
+			}
+			if !reflect.DeepEqual(got, manifest.RecordCounts) {
+				t.Errorf("manifest record counts drift:\n got  %#v\nwant %#v", got, manifest.RecordCounts)
+			}
 		})
 	}
 }
@@ -122,6 +192,54 @@ func runGolden(t *testing.T, n int, rec *goldenRecord) {
 		got := p.Hash()
 		if !bytes.Equal(got[:], h("hash", rec.Hash)) {
 			t.Errorf("record %d: hash = %x, firmware says %s", n, got, rec.Hash)
+		}
+
+	case "mesh_builder":
+		var (
+			p   *Packet
+			err error
+		)
+		switch rec.Kind {
+		case "datagram":
+			p, err = BuildDatagram(PayloadType(rec.PType), h("dest", rec.Dest), h("src", rec.Src),
+				h("secret", rec.Secret), h("data", rec.Data))
+		case "anon":
+			p, err = BuildAnonDatagram(h("dest", rec.Dest), h("sender_pub", rec.SenderPub),
+				h("secret", rec.Secret), h("data", rec.Data))
+		case "group":
+			var ch *GroupChannel
+			ch, err = NewGroupChannel(h("psk", rec.PSK))
+			if err == nil {
+				p, err = BuildGroupDatagram(PayloadType(rec.PType), ch, h("data", rec.Data))
+			}
+		case "path":
+			if rec.PathLen == nil {
+				t.Fatalf("record %d: Mesh path builder has no path_len", n)
+			}
+			p, err = BuildPathReturn(h("dest", rec.Dest), h("src", rec.Src), h("secret", rec.Secret),
+				*rec.PathLen, h("path", rec.Path), rec.ExtraType, h("extra", rec.Extra))
+		case "ack":
+			p, err = BuildAck(h("data", rec.Data))
+		case "multi_ack":
+			p, err = BuildMultiAck(h("data", rec.Data), rec.Remaining)
+		case "raw":
+			p, err = BuildRawCustom(h("data", rec.Data))
+		case "control":
+			p, err = BuildControl(h("data", rec.Data))
+		case "trace":
+			p, err = BuildTrace(rec.Tag, rec.AuthCode, rec.Flags)
+		default:
+			t.Fatalf("record %d: unknown Mesh builder %q", n, rec.Kind)
+		}
+		if err != nil {
+			t.Errorf("record %d: Mesh builder %q: %v", n, rec.Kind, err)
+			return
+		}
+		if p.PayloadType() != PayloadType(rec.PType) {
+			t.Errorf("record %d: Mesh builder %q type = %v, firmware says %d", n, rec.Kind, p.PayloadType(), rec.PType)
+		}
+		if got, want := p.Payload, h("payload", rec.Payload); !bytes.Equal(got, want) {
+			t.Errorf("record %d: Mesh builder %q payload drift:\n got  % x\nwant % x", n, rec.Kind, got, want)
 		}
 
 	case "sign":

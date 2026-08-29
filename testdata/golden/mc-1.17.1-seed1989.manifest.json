@@ -1,0 +1,24 @@
+{
+  "schema": 2,
+  "meshcore_version": "1.17.1",
+  "seed": 1989,
+  "reference_source_sha256": "4d2cb018e9d6ed14401780e43a12b0ba877d01256427f1d10644d784c3178a49",
+  "generator_source_sha256": "709cad1ebf2be164b49d8428827193a74b09d39cfbe27baba4c83a01bbe33f5e",
+  "arduinolibs_commit": "37a76b8f7516568e1c575b6dc9268da1ccaac6b6",
+  "record_counts": {
+    "ack_crc": 4,
+    "advert_appdata": 167,
+    "advert_verify": 184,
+    "channel": 3,
+    "encrypt_then_mac": 30,
+    "mac_then_decrypt": 1872,
+    "mesh_builder": 56,
+    "packet_hash": 4052,
+    "packet_parse": 5126,
+    "packet_roundtrip": 4052,
+    "path_return": 19,
+    "shared_secret": 12,
+    "sign": 36,
+    "verify": 92
+  }
+}
