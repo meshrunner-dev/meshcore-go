@@ -140,10 +140,19 @@ func RestoreRegionMap(entries []Region, wildcardFlags RegionFlags,
 	m.nextID = nextID
 	m.homeID, m.defaultID = homeID, defaultID
 	ids := make(map[uint16]bool, len(entries))
+	names := make(map[string]bool, len(entries))
 	for _, e := range entries {
 		if e.ID == 0 || ids[e.ID] || !soundRegionName(e.Name) {
 			return nil, ErrRegionRestore
 		}
+		// Names are identities too: every finder answers by name, and
+		// two entries sharing one — however distinct their ids — make
+		// every lookup ambiguous.
+		bare := strings.TrimPrefix(e.Name, "#")
+		if names[bare] {
+			return nil, ErrRegionRestore
+		}
+		names[bare] = true
 		ids[e.ID] = true
 		r := e
 		m.entries = append(m.entries, &r)
@@ -487,6 +496,12 @@ func (m *RegionMap) put(name string, parentID, id uint16) (*Region, error) {
 	if len(name) > maxRegionName {
 		name = name[:maxRegionName]
 	}
+	if parentID != 0 && m.FindByID(parentID) == nil {
+		// The reference does not check; an orphan parent would detach
+		// the entry from every export and refuse the next restore — a
+		// robustness divergence, deliberate.
+		return nil, ErrRegionBadParent
+	}
 	if r := m.FindByName(name); r != nil {
 		if r.ID == parentID || m.descends(parentID, r.ID) {
 			return nil, ErrRegionBadParent
@@ -498,6 +513,14 @@ func (m *RegionMap) put(name string, parentID, id uint16) (*Region, error) {
 		return nil, ErrRegionFull
 	}
 	if id == 0 {
+		// The allocator skips zero — the wildcard's id — and anything
+		// still in use: a uint16 cursor that wrapped after enough
+		// put/remove cycles would otherwise mint the wildcard, or a
+		// duplicate the next restore refuses. The table holds at most
+		// 32 entries, so the walk always lands.
+		for m.nextID == 0 || m.FindByID(m.nextID) != nil {
+			m.nextID++
+		}
 		id = m.nextID
 		m.nextID++
 	}

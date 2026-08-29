@@ -416,3 +416,35 @@ func TestRestoreRegionMap(t *testing.T) {
 		t.Error("an oversized table restored")
 	}
 }
+
+func TestRegionPutRobustnessDivergences(t *testing.T) {
+	// A parent that names no entry is refused — the reference lets it
+	// through and loses the subtree from every export.
+	m := NewRegionMap()
+	if _, err := m.Put("orphan", 99); !errors.Is(err, ErrRegionBadParent) {
+		t.Errorf("absent parent = %v", err)
+	}
+	// The id allocator walks past zero and past ids still in use, so
+	// a wrapped cursor cannot mint the wildcard or a duplicate.
+	m2 := NewRegionMap()
+	keeper, _ := m2.Put("keeper", 0) // takes id 1
+	m2.nextID = 65535
+	a, err := m2.Put("a", 0)
+	if err != nil || a.ID != 65535 {
+		t.Fatalf("a = %+v, %v", a, err)
+	}
+	b, err := m2.Put("b", 0) // cursor wrapped: must skip 0 AND keeper's 1
+	if err != nil || b.ID == 0 || b.ID == keeper.ID || b.ID == a.ID {
+		t.Fatalf("b = %+v, %v — the wrap minted a taken id", b, err)
+	}
+}
+
+func TestRestoreRefusesDuplicateNames(t *testing.T) {
+	rows := []Region{
+		{ID: 1, Name: "fr"},
+		{ID: 2, Name: "#fr"}, // the same identity in its other spelling
+	}
+	if _, err := RestoreRegionMap(rows, 0, 3, 0, 0); !errors.Is(err, ErrRegionRestore) {
+		t.Errorf("duplicate names restored: %v", err)
+	}
+}
