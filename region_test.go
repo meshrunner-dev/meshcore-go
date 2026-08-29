@@ -448,3 +448,42 @@ func TestRestoreRefusesDuplicateNames(t *testing.T) {
 		t.Errorf("duplicate names restored: %v", err)
 	}
 }
+
+func TestRegionKeysFollowTheFullSpelling(t *testing.T) {
+	// The reference hashes the stored spelling with one '#' ensured at
+	// the front — nothing more: "fr" and "#fr" are one key, but "##x"
+	// keys from "##x", never from "#x". Deriving from the bare name
+	// silently gave a region another region's identity.
+	m := NewRegionMap()
+	cases := []struct{ name, canonical string }{
+		{"fr", "#fr"},
+		{"#fr", "#fr"},
+		{"#", "#"},
+		{"##x", "##x"},
+		{"###x", "###x"},
+		{"#$secret", "#$secret"},
+	}
+	for _, c := range cases {
+		r, err := m.Put(c.name, 0)
+		if err != nil {
+			t.Fatalf("Put(%q): %v", c.name, err)
+		}
+		ks := m.KeysFor(r)
+		if len(ks) != 1 || ks[0] != TransportKeyForName(c.canonical) {
+			t.Errorf("KeysFor(%q) does not hash %q", c.name, c.canonical)
+		}
+	}
+	// The pairs the one-hash equivalence separates: ##x and #x are
+	// two regions with two keys.
+	x, err := m.Put("#x", 0)
+	if err != nil {
+		t.Fatalf("Put(#x): %v", err)
+	}
+	xx := m.FindByName("##x")
+	if xx == nil || xx == x {
+		t.Fatal("##x and #x collapsed into one region")
+	}
+	if m.KeysFor(xx)[0] == m.KeysFor(x)[0] {
+		t.Error("##x and #x derived one key")
+	}
+}

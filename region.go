@@ -548,15 +548,20 @@ func (m *RegionMap) keyFor(r *Region) (TransportKey, bool) {
 	if strings.HasPrefix(r.Name, "$") {
 		return TransportKey{}, false
 	}
-	bare := r.BareName()
-	if k, ok := m.keys[bare]; ok {
+	// The key derives from the FULL stored spelling, exactly as the
+	// reference hashes it: "##x" is keyed from "##x", where deriving
+	// from the bare name would silently key it from "#x" — another
+	// region's identity. TransportKeyForName already collapses the
+	// one-hash equivalence ("fr" and "#fr" are one key), and only
+	// that one.
+	if k, ok := m.keys[r.Name]; ok {
 		return k, true
 	}
 	if m.keys == nil {
 		m.keys = make(map[string]TransportKey)
 	}
-	k := TransportKeyForName(bare)
-	m.keys[bare] = k
+	k := TransportKeyForName(r.Name)
+	m.keys[r.Name] = k
 	return k, true
 }
 
