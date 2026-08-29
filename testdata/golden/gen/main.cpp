@@ -52,8 +52,17 @@ static const char* g_manifest_path = NULL;
 #ifndef GENERATOR_SOURCE_SHA256
 #define GENERATOR_SOURCE_SHA256 "unknown"
 #endif
+#ifndef CRYPTO_SOURCE_SHA256
+#define CRYPTO_SOURCE_SHA256 "unknown"
+#endif
 #ifndef ARDUINOLIBS_COMMIT
 #define ARDUINOLIBS_COMMIT "unknown"
+#endif
+#ifndef GENERATOR_CXXFLAGS
+#define GENERATOR_CXXFLAGS "unknown"
+#endif
+#ifndef GENERATOR_CXX
+#define GENERATOR_CXX "unknown"
 #endif
 
 static uint8_t rnd_byte() { return (uint8_t)(g_rng() & 0xFF); }
@@ -77,6 +86,23 @@ static void open_rec(const char* test) {
 }
 static void close_rec() { printf("}\n"); }
 
+static void put_json_string(FILE* f, const char* value) {
+  fputc('"', f);
+  for (const unsigned char* p = (const unsigned char*)value; *p != 0; p++) {
+    switch (*p) {
+      case '"': fputs("\\\"", f); break;
+      case '\\': fputs("\\\\", f); break;
+      case '\n': fputs("\\n", f); break;
+      case '\r': fputs("\\r", f); break;
+      case '\t': fputs("\\t", f); break;
+      default:
+        if (*p < 0x20) fprintf(f, "\\u%04x", *p);
+        else fputc(*p, f);
+    }
+  }
+  fputc('"', f);
+}
+
 // The manifest is deliberately separate from NDJSON: the Go consumer treats
 // every NDJSON line as a protocol assertion.  A sidecar lets reviewers audit
 // the provenance and shape of a corpus without weakening that strict schema.
@@ -89,11 +115,14 @@ static void write_manifest(unsigned seed) {
   }
   fprintf(f, "{\n");
   fprintf(f, "  \"schema\": %d,\n", GENERATOR_SCHEMA);
-  fprintf(f, "  \"meshcore_version\": \"%s\",\n", MESHCORE_VERSION);
+  fprintf(f, "  \"meshcore_version\": "); put_json_string(f, MESHCORE_VERSION); fprintf(f, ",\n");
   fprintf(f, "  \"seed\": %u,\n", seed);
-  fprintf(f, "  \"reference_source_sha256\": \"%s\",\n", REFERENCE_SOURCE_SHA256);
-  fprintf(f, "  \"generator_source_sha256\": \"%s\",\n", GENERATOR_SOURCE_SHA256);
-  fprintf(f, "  \"arduinolibs_commit\": \"%s\",\n", ARDUINOLIBS_COMMIT);
+  fprintf(f, "  \"reference_source_sha256\": "); put_json_string(f, REFERENCE_SOURCE_SHA256); fprintf(f, ",\n");
+  fprintf(f, "  \"generator_source_sha256\": "); put_json_string(f, GENERATOR_SOURCE_SHA256); fprintf(f, ",\n");
+  fprintf(f, "  \"crypto_source_sha256\": "); put_json_string(f, CRYPTO_SOURCE_SHA256); fprintf(f, ",\n");
+  fprintf(f, "  \"arduinolibs_commit\": "); put_json_string(f, ARDUINOLIBS_COMMIT); fprintf(f, ",\n");
+  fprintf(f, "  \"compiler\": "); put_json_string(f, GENERATOR_CXX); fprintf(f, ",\n");
+  fprintf(f, "  \"cxxflags\": "); put_json_string(f, GENERATOR_CXXFLAGS); fprintf(f, ",\n");
   fprintf(f, "  \"record_counts\": {");
   bool first = true;
   for (const auto& entry : g_record_counts) {
@@ -520,6 +549,7 @@ class ProbeMesh final : public mesh::Mesh {
     std::vector<uint8_t> path;
     std::vector<uint8_t> extra;
   } path_event;
+  bool advert_received = false;
 
   ProbeMesh(ProbeRuntime& runtime, mesh::RNG& rng)
       : Mesh(runtime.radio, runtime.millis, rng, runtime.rtc, runtime.packets, runtime.tables),
@@ -534,6 +564,7 @@ class ProbeMesh final : public mesh::Mesh {
   void resetReceive() {
     runtime_->tables.reset();
     path_event = PathEvent{};
+    advert_received = false;
   }
   mesh::DispatcherAction receive(Packet* packet) { return onRecvPacket(packet); }
 
@@ -553,6 +584,9 @@ class ProbeMesh final : public mesh::Mesh {
     path_event.path.assign(path, path + path_bytes);
     path_event.extra.assign(extra, extra + extra_len);
     return false;
+  }
+  void onAdvertRecv(Packet*, const Identity&, uint32_t, const uint8_t*, size_t) override {
+    advert_received = true;
   }
 
  private:
@@ -627,11 +661,15 @@ static void gen_path_returns(const std::vector<LocalIdentity>& ids) {
     }
     built->header &= ~PH_ROUTE_MASK;
     built->header |= ROUTE_TYPE_FLOOD;
+    // Mesh marks a successfully decrypted packet as do-not-retransmit by
+    // changing its header to 0xFF. Preserve the original before reception so
+    // the tampered vector still reaches the PATH/MAC branch for the intended
+    // reason.
+    Packet bad = *built;
+    bad.payload[2] ^= 0x01;
     emit_path_return(receiver, secret, built);
 
     // Tampered MAC must fail.
-    Packet bad = *built;
-    bad.payload[2] ^= 0x01;
     emit_path_return(receiver, secret, &bad);
     sender.releasePacket(built);
   }
@@ -668,9 +706,10 @@ static void gen_path_returns(const std::vector<LocalIdentity>& ids) {
 // transcription.  They deliberately compare payloads, not route bits: Mesh
 // leaves a freshly built packet in transport-flood mode until sendFlood or
 // sendDirect assigns the route, while the Go API makes FLOOD its safe default.
-static void open_mesh_builder(const char* kind, uint8_t ptype, const Packet* packet) {
+static void open_mesh_builder(const char* kind, uint8_t input_type, const Packet* packet) {
   open_rec("mesh_builder");
-  printf(",\"kind\":\"%s\",\"ptype\":%u", kind, ptype);
+  printf(",\"kind\":\"%s\",\"input_type\":%u,\"ptype\":%u",
+         kind, input_type, packet->getPayloadType());
   field_hex("payload", packet->payload, packet->payload_len);
 }
 
@@ -716,9 +755,9 @@ static void gen_mesh_builders(const std::vector<LocalIdentity>& ids) {
     const Identity anon_dest(ids[3].pub_key);
     uint8_t anon_secret[PUB_KEY_SIZE];
     ids[2].calcSharedSecret(anon_secret, ids[3].pub_key);
-    static const int ANON_LENS[] = {0, 1, 15, 16, 17, 135};
+    static const int ANON_LENS[] = {0, 1, 15, 16, 17, 136};
     for (int len : ANON_LENS) {
-      uint8_t data[135];
+      uint8_t data[136];
       rnd_bytes(data, (size_t)len);
       Packet* p = mesh.createAnonDatagram(PAYLOAD_TYPE_ANON_REQ, ids[2], anon_dest,
                                           anon_secret, data, len);
@@ -740,6 +779,7 @@ static void gen_mesh_builders(const std::vector<LocalIdentity>& ids) {
   // group types.  16-byte and 32-byte PSKs differ only in the MAC key tail.
   static const int PSK_LENS[] = {16, 32};
   static const uint8_t GROUP_TYPES[] = {PAYLOAD_TYPE_GRP_TXT, PAYLOAD_TYPE_GRP_DATA};
+  static const int GROUP_LENS[] = {0, 1, 15, 16, 17, 168};
   for (int psk_len : PSK_LENS) {
     uint8_t psk[32];
     rnd_bytes(psk, (size_t)psk_len);
@@ -747,19 +787,20 @@ static void gen_mesh_builders(const std::vector<LocalIdentity>& ids) {
     Utils::sha256(channel.hash, PATH_HASH_SIZE, psk, psk_len);
     memcpy(channel.secret, psk, psk_len);
     for (uint8_t type : GROUP_TYPES) {
-      uint8_t data[167];
-      const int len = type == PAYLOAD_TYPE_GRP_TXT ? 17 : 167;
-      rnd_bytes(data, (size_t)len);
-      Packet* p = mesh.createGroupDatagram(type, channel, data, len);
-      if (p == NULL) {
-        fprintf(stderr, "goldengen: Mesh::createGroupDatagram refused valid input\n");
-        exit(2);
+      for (int len : GROUP_LENS) {
+        uint8_t data[168];
+        rnd_bytes(data, (size_t)len);
+        Packet* p = mesh.createGroupDatagram(type, channel, data, len);
+        if (p == NULL) {
+          fprintf(stderr, "goldengen: Mesh::createGroupDatagram refused valid input\n");
+          exit(2);
+        }
+        open_mesh_builder("group", type, p);
+        field_hex("psk", psk, psk_len);
+        field_hex("data", data, len);
+        close_rec();
+        mesh.releasePacket(p);
       }
-      open_mesh_builder("group", type, p);
-      field_hex("psk", psk, psk_len);
-      field_hex("data", data, len);
-      close_rec();
-      mesh.releasePacket(p);
     }
   }
 
@@ -784,6 +825,57 @@ static void gen_mesh_builders(const std::vector<LocalIdentity>& ids) {
     printf(",\"path_len\":%u,\"extra_type\":%u", path_len, 0xA2);
     field_hex("path", path, path_bytes);
     field_hex("extra", extra, sizeof(extra));
+    close_rec();
+    mesh.releasePacket(p);
+  }
+
+  // Exact PATH payload ceiling with an empty observed route. This is the
+  // largest non-random PATH builder vector: one descriptor byte, one extra
+  // type byte and 161 extra bytes fit MAX_COMBINED_PATH exactly.
+  {
+    uint8_t empty_path = 0;
+    uint8_t extra[161];
+    rnd_bytes(extra, sizeof(extra));
+    Packet* p = mesh.createPathReturn(dest.pub_key, secret, &empty_path, 0, 0x03, extra, sizeof(extra));
+    if (p == NULL) {
+      fprintf(stderr, "goldengen: Mesh::createPathReturn refused exact payload ceiling\n");
+      exit(2);
+    }
+    open_mesh_builder("path", PAYLOAD_TYPE_PATH, p);
+    field_hex("dest", dest.pub_key, PATH_HASH_SIZE);
+    field_hex("src", ids[0].pub_key, PATH_HASH_SIZE);
+    field_hex("secret", secret, PUB_KEY_SIZE);
+    printf(",\"path_len\":0,\"extra_type\":3");
+    field_hex("path", &empty_path, 0);
+    field_hex("extra", extra, sizeof(extra));
+    close_rec();
+    mesh.releasePacket(p);
+  }
+
+  // createAdvert used to be the one public Mesh builder still represented by
+  // a local transcription. Keep the app data ASCII and structured so every
+  // supported release has the same canonical input and Go can call its own
+  // high-level BuildAdvert API for an exact payload comparison.
+  {
+    AdvertDataBuilder app(ADV_TYPE_SENSOR, "edge", -33.868820, 151.209290);
+    app.setFeat1(0x1234);
+    app.setFeat2(0x8000);
+    uint8_t app_data[MAX_ADVERT_DATA_SIZE];
+    const uint8_t app_len = app.encodeTo(app_data);
+    runtime.rtc.now = 1765000000u;
+    Packet* p = mesh.createAdvert(ids[2], app_data, app_len);
+    if (p == NULL) {
+      fprintf(stderr, "goldengen: Mesh::createAdvert refused valid input\n");
+      exit(2);
+    }
+    uint8_t prv[PRV_KEY_SIZE];
+    get_prv(ids[2], prv);
+    open_mesh_builder("advert", PAYLOAD_TYPE_ADVERT, p);
+    field_hex("prv", prv, PRV_KEY_SIZE);
+    printf(",\"timestamp\":%u,\"adv_type\":%u,\"has_loc\":true,"
+           "\"lat\":-33868820,\"lon\":151209290,\"feat1\":4660,\"feat2\":32768",
+           runtime.rtc.now, ADV_TYPE_SENSOR);
+    field_hex("name_hex", (const uint8_t*)"edge", 4);
     close_rec();
     mesh.releasePacket(p);
   }
@@ -895,25 +987,19 @@ static void gen_channels() {
 
 // ---- adverts ---------------------------------------------------------
 
-// Mirrors the advert acceptance check in Mesh::onRecvPacket.
-static bool ref_advert_verify(const uint8_t* payload, int len) {
-  if (len < PUB_KEY_SIZE + 4 + SIGNATURE_SIZE) return false;
-  Identity id;
-  memcpy(id.pub_key, payload, PUB_KEY_SIZE);
-  uint8_t message[PUB_KEY_SIZE + 4 + MAX_ADVERT_DATA_SIZE];
-  int msg_len = 0;
-  memcpy(&message[msg_len], payload, PUB_KEY_SIZE + 4); msg_len += PUB_KEY_SIZE + 4;
-  int app_len = len - (PUB_KEY_SIZE + 4 + SIGNATURE_SIZE);
-  if (app_len > MAX_ADVERT_DATA_SIZE) app_len = MAX_ADVERT_DATA_SIZE;  // Mesh.cpp:269
-  memcpy(&message[msg_len], payload + PUB_KEY_SIZE + 4 + SIGNATURE_SIZE, app_len);
-  msg_len += app_len;
-  return id.verify(payload + PUB_KEY_SIZE + 4, message, msg_len);
-}
+static void emit_advert_verify(ProbeMesh& receiver, const uint8_t* payload, int len) {
+  Packet packet;
+  packet.header = (uint8_t)(ROUTE_TYPE_FLOOD | (PAYLOAD_TYPE_ADVERT << PH_TYPE_SHIFT));
+  packet.path_len = 0;
+  packet.payload_len = (uint16_t)len;
+  memset(packet.payload, 0, sizeof(packet.payload));
+  memcpy(packet.payload, payload, (size_t)len);
 
-static void emit_advert_verify(const uint8_t* payload, int len) {
+  receiver.resetReceive();
+  receiver.receive(&packet);
   open_rec("advert_verify");
   field_hex("payload", payload, len);
-  printf(",\"valid\":%s", ref_advert_verify(payload, len) ? "true" : "false");
+  printf(",\"valid\":%s", receiver.advert_received ? "true" : "false");
   close_rec();
 }
 
@@ -940,6 +1026,10 @@ static void emit_advert_appdata(const uint8_t* app_data, int len, bool canon) {
 }
 
 static void gen_adverts(const std::vector<LocalIdentity>& ids) {
+  ProbeRuntime receiver_runtime;
+  DetRNG receiver_rng;
+  ProbeMesh receiver(receiver_runtime, receiver_rng);
+
   std::vector<AdvertDataBuilder> builders;
   builders.push_back(AdvertDataBuilder(ADV_TYPE_NONE));
   builders.push_back(AdvertDataBuilder(ADV_TYPE_CHAT, "Alice"));
@@ -1001,22 +1091,22 @@ static void gen_adverts(const std::vector<LocalIdentity>& ids) {
       li.sign(signature, message, msg_len);
     }
 
-    emit_advert_verify(payload, len);
+    emit_advert_verify(receiver, payload, len);
 
     uint8_t bad[MAX_PACKET_PAYLOAD];
     static const int TAMPER[] = {0, PUB_KEY_SIZE + 1, PUB_KEY_SIZE + 4};
     for (int off : TAMPER) {  // pub_key, timestamp, signature
       memcpy(bad, payload, (size_t)len);
       bad[off] ^= 0x01;
-      emit_advert_verify(bad, len);
+      emit_advert_verify(receiver, bad, len);
     }
     if (app_len > 0) {  // app data
       memcpy(bad, payload, (size_t)len);
       bad[len - 1] ^= 0x01;
-      emit_advert_verify(bad, len);
+      emit_advert_verify(receiver, bad, len);
     }
-    emit_advert_verify(payload, len - 1);              // truncated tail
-    emit_advert_verify(payload, PUB_KEY_SIZE + 4 + SIGNATURE_SIZE - 1);  // below fixed size
+    emit_advert_verify(receiver, payload, len - 1);              // truncated tail
+    emit_advert_verify(receiver, payload, PUB_KEY_SIZE + 4 + SIGNATURE_SIZE - 1);  // below fixed size
   }
 
   // Oversized advert: 32 signed bytes, then padding no signer covered.
@@ -1044,10 +1134,10 @@ static void gen_adverts(const std::vector<LocalIdentity>& ids) {
       memcpy(&message[msg_len], app_data, MAX_ADVERT_DATA_SIZE); msg_len += MAX_ADVERT_DATA_SIZE;
       li.sign(signature, message, msg_len);
     }
-    emit_advert_verify(payload, len);     // exactly 32 bytes: valid
+    emit_advert_verify(receiver, payload, len);     // exactly 32 bytes: valid
 
     rnd_bytes(&payload[len], 8);           // append 8 bytes of padding
-    emit_advert_verify(payload, len + 8);  // clamped away: still valid
+    emit_advert_verify(receiver, payload, len + 8);  // clamped away: still valid
   }
 
   // Crafted app_data blobs straight to the parser (non-canonical).

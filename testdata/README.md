@@ -62,8 +62,9 @@ bytewise; the generator detects that and marks those app-data blobs
 `make coverage` (in `gen/`) reports how much of the reference code the
 sweep exercises. Every compressed corpus has a neighbouring
 `mc-<version>-seed<n>.manifest.json` carrying the schema version, source
-hashes, crypto dependency revision and record counts by kind. It is separate
-from NDJSON so provenance can never be treated as a protocol assertion.
+hashes (reference, generator and crypto dependency), crypto revision,
+compiler, compile flags and record counts by kind. It is separate from NDJSON
+so provenance can never be treated as a protocol assertion.
 `task golden:verify` checks these manifests as well as the corpora.
 
 One record per line, dispatched on the `test` field. Every `valid`
@@ -99,14 +100,15 @@ mutations: every valid path count, every prefix of representative frames,
 descriptor/header bit changes and one-byte changes across transport, path and
 payload regions;
 `mesh_builder` compares the payload emitted by each public Mesh builder with
-the Go builder (addressed, anonymous, group, PATH, ACK/MULTIPART, raw,
-control and trace), including AES and packet-size boundaries;
+the Go builder (addressed, anonymous, group, ADVERT, PATH, ACK/MULTIPART,
+raw, control and trace), including AES and packet-size boundaries;
 `encrypt_then_mac` is deterministic (ECB, zero padding, truncated HMAC)
 so full output equality is expected, and `mac_then_decrypt` includes
 every MAC/cipher-byte mutation, short input and wrong-key cases;
-`path_return` is delivered to an actual `Mesh::onRecvPacket` instance and
-captures its PATH callback fields (the reserved-descriptor rejection vector
-is emitted only for firmware 1.17+, which added the guard —
+`path_return` and `advert_verify` are delivered to an actual
+`Mesh::onRecvPacket` instance and capture whether and how its callbacks fire
+(the reserved-descriptor rejection vector is emitted only for firmware 1.17+,
+which added the guard —
 `DecodePathReturn` implements that newer behavior); `channel` pins the group-PSK
 semantics — hash over the PSK's real length, crypto keyed by the
 zero-padded 32-byte array; `advert_appdata` carries the

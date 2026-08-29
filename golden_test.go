@@ -8,8 +8,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // goldenRecord is one line of a testdata/golden file — vectors produced
@@ -35,6 +37,7 @@ type goldenRecord struct {
 
 	// mesh_builder fields — public Mesh.cpp builder inputs and output.
 	Kind      string `json:"kind"`
+	InputType uint8  `json:"input_type"`
 	PType     uint8  `json:"ptype"`
 	Dest      string `json:"dest"`
 	Src       string `json:"src"`
@@ -43,6 +46,7 @@ type goldenRecord struct {
 	Tag       uint32 `json:"tag"`
 	AuthCode  uint32 `json:"auth_code"`
 	Flags     uint8  `json:"flags"`
+	Timestamp uint32 `json:"timestamp"`
 
 	// path_return fields — the reference receiver's own extraction.
 	PathLen   *uint8 `json:"path_len"`
@@ -71,8 +75,16 @@ type goldenRecord struct {
 // protocol assertion, while this describes the exact reference build that
 // made those assertions.
 type goldenManifest struct {
-	Schema       int            `json:"schema"`
-	RecordCounts map[string]int `json:"record_counts"`
+	Schema                int            `json:"schema"`
+	MeshCoreVersion       string         `json:"meshcore_version"`
+	Seed                  uint64         `json:"seed"`
+	ReferenceSourceSHA256 string         `json:"reference_source_sha256"`
+	GeneratorSourceSHA256 string         `json:"generator_source_sha256"`
+	CryptoSourceSHA256    string         `json:"crypto_source_sha256"`
+	ArduinoLibsCommit     string         `json:"arduinolibs_commit"`
+	Compiler              string         `json:"compiler"`
+	CXXFlags              string         `json:"cxxflags"`
+	RecordCounts          map[string]int `json:"record_counts"`
 }
 
 // wantValid reads the record's verdict; a missing valid field means true.
@@ -122,11 +134,20 @@ func TestGoldenManifests(t *testing.T) {
 	if len(files) == 0 {
 		t.Skip("no golden vectors in testdata/golden yet")
 	}
+	manifestFiles, err := filepath.Glob(filepath.Join("testdata", "golden", "*.manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(manifestFiles) != len(files) {
+		t.Fatalf("found %d corpora and %d manifests", len(files), len(manifestFiles))
+	}
+	wantManifests := make(map[string]bool, len(files))
 
 	for _, corpus := range files {
 		t.Run(filepath.Base(corpus), func(t *testing.T) {
 			base := strings.TrimSuffix(strings.TrimSuffix(corpus, ".gz"), ".ndjson")
 			manifestPath := base + ".manifest.json"
+			wantManifests[manifestPath] = true
 			data, err := os.ReadFile(manifestPath)
 			if err != nil {
 				t.Fatalf("read manifest %s: %v", manifestPath, err)
@@ -135,8 +156,31 @@ func TestGoldenManifests(t *testing.T) {
 			if err := json.Unmarshal(data, &manifest); err != nil {
 				t.Fatalf("decode manifest %s: %v", manifestPath, err)
 			}
-			if manifest.Schema != 2 {
-				t.Fatalf("manifest schema = %d, want 2", manifest.Schema)
+			if manifest.Schema != 3 {
+				t.Fatalf("manifest schema = %d, want 3", manifest.Schema)
+			}
+			wantBase := "mc-" + manifest.MeshCoreVersion + "-seed" + strconv.FormatUint(manifest.Seed, 10)
+			if filepath.Base(base) != wantBase {
+				t.Errorf("manifest identifies %q, filename identifies %q", wantBase, filepath.Base(base))
+			}
+			for name, digest := range map[string]string{
+				"reference_source_sha256": manifest.ReferenceSourceSHA256,
+				"generator_source_sha256": manifest.GeneratorSourceSHA256,
+				"crypto_source_sha256":    manifest.CryptoSourceSHA256,
+			} {
+				decoded, err := hex.DecodeString(digest)
+				if err != nil || len(decoded) != 32 {
+					t.Errorf("manifest %s is not a SHA-256 digest: %q", name, digest)
+				}
+			}
+			if decoded, err := hex.DecodeString(manifest.ArduinoLibsCommit); err != nil || len(decoded) != 20 {
+				t.Errorf("manifest arduinolibs_commit is not a full Git object ID: %q", manifest.ArduinoLibsCommit)
+			}
+			if manifest.Compiler == "" || manifest.Compiler == "unknown" {
+				t.Errorf("manifest has no compiler provenance")
+			}
+			if manifest.CXXFlags == "" || manifest.CXXFlags == "unknown" {
+				t.Errorf("manifest has no compiler flags")
 			}
 
 			got := make(map[string]int)
@@ -153,6 +197,11 @@ func TestGoldenManifests(t *testing.T) {
 				t.Errorf("manifest record counts drift:\n got  %#v\nwant %#v", got, manifest.RecordCounts)
 			}
 		})
+	}
+	for _, manifestPath := range manifestFiles {
+		if !wantManifests[manifestPath] {
+			t.Errorf("orphan golden manifest %s", manifestPath)
+		}
 	}
 }
 
@@ -201,7 +250,7 @@ func runGolden(t *testing.T, n int, rec *goldenRecord) {
 		)
 		switch rec.Kind {
 		case "datagram":
-			p, err = BuildDatagram(PayloadType(rec.PType), h("dest", rec.Dest), h("src", rec.Src),
+			p, err = BuildDatagram(PayloadType(rec.InputType), h("dest", rec.Dest), h("src", rec.Src),
 				h("secret", rec.Secret), h("data", rec.Data))
 		case "anon":
 			p, err = BuildAnonDatagram(h("dest", rec.Dest), h("sender_pub", rec.SenderPub),
@@ -210,7 +259,7 @@ func runGolden(t *testing.T, n int, rec *goldenRecord) {
 			var ch *GroupChannel
 			ch, err = NewGroupChannel(h("psk", rec.PSK))
 			if err == nil {
-				p, err = BuildGroupDatagram(PayloadType(rec.PType), ch, h("data", rec.Data))
+				p, err = BuildGroupDatagram(PayloadType(rec.InputType), ch, h("data", rec.Data))
 			}
 		case "path":
 			if rec.PathLen == nil {
@@ -228,6 +277,20 @@ func runGolden(t *testing.T, n int, rec *goldenRecord) {
 			p, err = BuildControl(h("data", rec.Data))
 		case "trace":
 			p, err = BuildTrace(rec.Tag, rec.AuthCode, rec.Flags)
+		case "advert":
+			var id *LocalIdentity
+			id, err = LocalIdentityFromKeys(h("prv", rec.Prv), nil)
+			if err == nil {
+				p, err = BuildAdvert(id, time.Unix(int64(rec.Timestamp), 0), &AdvertData{
+					Type:   rec.AdvType,
+					HasLoc: rec.HasLoc,
+					LatE6:  rec.Lat,
+					LonE6:  rec.Lon,
+					Feat1:  rec.Feat1,
+					Feat2:  rec.Feat2,
+					Name:   string(h("name_hex", rec.NameHex)),
+				})
+			}
 		default:
 			t.Fatalf("record %d: unknown Mesh builder %q", n, rec.Kind)
 		}

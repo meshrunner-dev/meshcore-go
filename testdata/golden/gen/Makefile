@@ -31,15 +31,19 @@ CXX      ?= g++
 CXXFLAGS ?= -std=c++17 -O2 -Wall -Wno-unused-variable
 # The tagged source trees are archives, not Git checkouts.  Hash the exact
 # linked sources so each sidecar manifest remains independently auditable.
-REFERENCE_SOURCE_SHA256 = $(shell find $(MESHCORE)/src $(MESHCORE)/lib/ed25519 -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
-GENERATOR_SOURCE_SHA256 = $(shell sha256sum main.cpp rng_stub.cpp | sha256sum | cut -d' ' -f1)
+REFERENCE_SOURCE_SHA256 = $(shell cd $(MESHCORE) && find src lib/ed25519 -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
+GENERATOR_SOURCE_SHA256 = $(shell sha256sum Makefile main.cpp rng_stub.cpp shim/Arduino.h shim/Stream.h | sha256sum | cut -d' ' -f1)
+CRYPTO_SOURCE_SHA256 = $(shell cd third_party/arduinolibs && find libraries/Crypto -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)
 MC_MINOR  = $(shell echo $(VERSION) | cut -d. -f2)
 INCLUDES  = -I$(CRY) -I$(MESHCORE)/src -I$(MESHCORE)/lib/ed25519 -Ishim \
-  -DMESHCORE_MINOR=$(MC_MINOR) -DGENERATOR_SCHEMA=2 \
+  -DMESHCORE_MINOR=$(MC_MINOR) -DGENERATOR_SCHEMA=3 \
   -DMESHCORE_VERSION=\"$(VERSION)\" \
   -DREFERENCE_SOURCE_SHA256=\"$(REFERENCE_SOURCE_SHA256)\" \
   -DGENERATOR_SOURCE_SHA256=\"$(GENERATOR_SOURCE_SHA256)\" \
-  -DARDUINOLIBS_COMMIT=\"$(ARDUINOLIBS_COMMIT)\"
+  -DCRYPTO_SOURCE_SHA256=\"$(CRYPTO_SOURCE_SHA256)\" \
+  -DARDUINOLIBS_COMMIT=\"$(ARDUINOLIBS_COMMIT)\" \
+  '-DGENERATOR_CXX="$(CXX)"' \
+  '-DGENERATOR_CXXFLAGS="$(CXXFLAGS)"'
 
 SRCS = main.cpp rng_stub.cpp \
   $(MESHCORE)/src/Dispatcher.cpp \
@@ -53,8 +57,9 @@ SRCS = main.cpp rng_stub.cpp \
   $(CRY)/Ed25519.cpp $(CRY)/Curve25519.cpp $(CRY)/BigNumberUtil.cpp \
   $(CRY)/Crypto.cpp $(CRY)/Hash.cpp \
   $(wildcard $(MESHCORE)/lib/ed25519/*.c)
+GENERATOR_SUPPORT = Makefile shim/Arduino.h shim/Stream.h
 
-$(BIN): $(CRY) $(SRCS)
+$(BIN): $(CRY) $(SRCS) $(GENERATOR_SUPPORT)
 	$(CXX) $(CXXFLAGS) $(INCLUDES) -o $@ $(SRCS)
 
 $(CRY):
@@ -72,11 +77,12 @@ corpus: $(BIN)
 # (printHex/AdvertTimeHelper), Stream/storage serializers, the RNG and
 # validatePrivateKey — none of them wire protocol.
 coverage: $(CRY)
+	rm -f $(BIN)-cov *.gcno *.gcda *.gcov
 	$(CXX) $(CXXFLAGS) --coverage $(INCLUDES) -o $(BIN)-cov $(SRCS)
 	./$(BIN)-cov $(SEED) > /dev/null
 	@for f in Packet Identity Utils AdvertDataHelpers Mesh Dispatcher; do \
 	  gcov -b $(BIN)-cov-$$f.gcno 2>/dev/null | grep -A3 "^File.*$$f.cpp'"; done
-	@rm -f *.gcov
+	@rm -f $(BIN)-cov *.gcno *.gcda *.gcov
 
 clean:
 	rm -f goldengen-* *.gcno *.gcda *.gcov
