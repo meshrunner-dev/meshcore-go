@@ -193,12 +193,22 @@ type Trace struct {
 }
 
 // ParseTrace decodes a TRACE packet (payload and path together).
+//
+// A TRACE's own path is not made of node hashes: it carries one raw
+// quarter-dB byte per hop walked, so its descriptor must declare a
+// width of one. A packet claiming any other width is refused here
+// rather than read as SNR readings it does not hold — the same
+// invariant AppendTraceHop enforces when the path grows, so a caller
+// cannot be told a trace is walkable and then refused as it walks.
 func ParseTrace(p *Packet) (*Trace, error) {
 	if p.PayloadType() != PayloadTypeTrace {
 		return nil, fmt.Errorf("ParseTrace: %w", ErrBadPayloadType)
 	}
 	if len(p.Payload) < 9 {
 		return nil, ErrShortFrame
+	}
+	if p.PathHashSize() != 1 {
+		return nil, ErrInvalidPathLen
 	}
 	flags := p.Payload[8]
 	snrs := make([]int8, len(p.Path))

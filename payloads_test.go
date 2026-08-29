@@ -230,3 +230,23 @@ func TestChannelDerivations(t *testing.T) {
 		t.Fatal("bad base64 accepted")
 	}
 }
+
+func TestBuildTextAckCarriesTheWireCRC(t *testing.T) {
+	// The ack the reference's legacy CLI path sends: the truncated
+	// hash of what was said, keyed on the sender's own public key,
+	// little-endian as the wire carries it.
+	message := []byte{0x01, 0x02, 0x03, 0x04, 0x00, 'h', 'i'}
+	sender := bytes.Repeat([]byte{0xAB}, PubKeySize)
+	pkt, err := BuildTextAck(message, sender)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pkt.PayloadType() != PayloadTypeAck {
+		t.Errorf("payload type %v", pkt.PayloadType())
+	}
+	want := make([]byte, 4)
+	binary.LittleEndian.PutUint32(want, AckCRC(message, sender))
+	if !bytes.Equal(pkt.Payload, want) {
+		t.Errorf("payload %x, want %x", pkt.Payload, want)
+	}
+}

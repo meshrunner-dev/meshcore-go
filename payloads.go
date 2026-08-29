@@ -253,6 +253,19 @@ func AckCRC(message, senderPubKey []byte) uint32 {
 	return binary.LittleEndian.Uint32(sha256Trunc(4, message, senderPubKey))
 }
 
+// BuildTextAck creates the ACK a text message expects: AckCRC over the
+// message, laid out the way the wire carries it. message is the
+// decrypted datagram content up to the end of the text — the cipher's
+// padding is not part of it, since the sender never hashed that
+// either — and senderPubKey is the key the sender correlates on.
+//
+// Reference: MeshCore simple_repeater, the legacy TXT_TYPE_PLAIN ack.
+func BuildTextAck(message, senderPubKey []byte) (*Packet, error) {
+	crc := make([]byte, 4)
+	binary.LittleEndian.PutUint32(crc, AckCRC(message, senderPubKey))
+	return BuildAck(crc)
+}
+
 // envelope returns dest ‖ src for an addressed payload.
 func envelope(destHash, srcHash []byte) []byte {
 	env := make([]byte, 0, len(destHash)+len(srcHash))

@@ -463,3 +463,30 @@ func TestUnwrapMultipart(t *testing.T) {
 		t.Errorf("short multipart accepted: %v", err)
 	}
 }
+
+func TestParseTraceRefusesAWidthItCannotWalk(t *testing.T) {
+	// A TRACE path holds one raw SNR byte per hop, never node hashes.
+	// A descriptor claiming a wider hop is refused at the parse, so no
+	// caller is told the trace is walkable and then refused by
+	// AppendTraceHop as it walks.
+	build := func(pathLen uint8) *Packet {
+		return &Packet{
+			Header:  MakeHeader(RouteDirect, PayloadTypeTrace, PayloadVer1),
+			PathLen: pathLen,
+			Payload: make([]byte, 9),
+		}
+	}
+	if _, err := ParseTrace(build(0)); err != nil {
+		t.Errorf("a fresh trace was refused: %v", err)
+	}
+	for _, width := range []uint8{1, 2, 3} {
+		pkt := build(width << 6)
+		if _, err := ParseTrace(pkt); !errors.Is(err, ErrInvalidPathLen) {
+			t.Errorf("width %d parsed with %v", width+1, err)
+		}
+		// And the two agree: what the parse refuses, the walk refuses.
+		if err := pkt.AppendTraceHop(0); !errors.Is(err, ErrInvalidPathLen) {
+			t.Errorf("width %d walked with %v", width+1, err)
+		}
+	}
+}
