@@ -47,6 +47,17 @@ type ContactsStart struct {
 	Count uint32
 }
 
+// EndOfContacts terminates a streamed contact list and carries the newest
+// last-modified value actually emitted, for the application's next Since.
+type EndOfContacts struct {
+	MostRecent uint32
+}
+
+func (r EndOfContacts) MarshalBinary() ([]byte, error) {
+	out := []byte{byte(ResponseEndOfContacts)}
+	return binary.LittleEndian.AppendUint32(out, r.MostRecent), nil
+}
+
 func (r ContactsStart) MarshalBinary() ([]byte, error) {
 	out := []byte{byte(ResponseContactsStart)}
 	return binary.LittleEndian.AppendUint32(out, r.Count), nil
@@ -196,6 +207,37 @@ func (r Sent) MarshalBinary() ([]byte, error) {
 type AutoAddConfig struct {
 	Flags   uint8
 	MaxHops uint8
+}
+
+// FrequencyRange is one inclusive range accepted for companion-side
+// repeating, in hertz.
+type FrequencyRange struct {
+	LowerHz uint32
+	UpperHz uint32
+}
+
+// AllowedRepeatFrequencies reports the ranges in which the reference permits a
+// companion to repeat. A virtual station that forbids repeating sends an empty
+// list, which remains a valid response.
+type AllowedRepeatFrequencies struct {
+	Ranges []FrequencyRange
+}
+
+func (r AllowedRepeatFrequencies) MarshalBinary() ([]byte, error) {
+	if 1+8*len(r.Ranges) > MaxPayload {
+		return nil, fmt.Errorf("%w: %d repeat ranges do not fit", ErrInvalidResponse, len(r.Ranges))
+	}
+	out := make([]byte, 1, 1+8*len(r.Ranges))
+	out[0] = byte(ResponseAllowedRepeatFreq)
+	for _, item := range r.Ranges {
+		if item.LowerHz > item.UpperHz {
+			return nil, fmt.Errorf("%w: repeat range %d..%d is reversed",
+				ErrInvalidResponse, item.LowerHz, item.UpperHz)
+		}
+		out = binary.LittleEndian.AppendUint32(out, item.LowerHz)
+		out = binary.LittleEndian.AppendUint32(out, item.UpperHz)
+	}
+	return out, nil
 }
 
 func (r AutoAddConfig) MarshalBinary() ([]byte, error) {

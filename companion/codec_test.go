@@ -107,3 +107,15 @@ func TestStatusAndErrorResponses(t *testing.T) {
 		t.Fatalf("error = % X, %v", got, err)
 	}
 }
+
+func TestEmptyRepeatRangesAndContactsEndAreExplicit(t *testing.T) {
+	got, err := MarshalResponse(AllowedRepeatFrequencies{})
+	if err != nil || !bytes.Equal(got, []byte{byte(ResponseAllowedRepeatFreq)}) {
+		t.Fatalf("repeat ranges = % X, %v", got, err)
+	}
+	got, err = MarshalResponse(EndOfContacts{MostRecent: 0x12345678})
+	want := []byte{byte(ResponseEndOfContacts), 0x78, 0x56, 0x34, 0x12}
+	if err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("contacts end = % X, %v, want % X", got, err, want)
+	}
+}
