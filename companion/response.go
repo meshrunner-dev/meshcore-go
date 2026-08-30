@@ -16,6 +16,21 @@ type Response interface {
 	MarshalBinary() ([]byte, error)
 }
 
+// EncodedResponse preserves a previously encoded synchronous response, for
+// durable companion mailboxes. Push codes are refused: replaying an
+// unsolicited notification as a SyncNextMessage answer would change its
+// protocol role.
+type EncodedResponse struct {
+	Payload []byte
+}
+
+func (r EncodedResponse) MarshalBinary() ([]byte, error) {
+	if len(r.Payload) == 0 || ResponseCode(r.Payload[0]) > ResponseDefaultFloodScope {
+		return nil, fmt.Errorf("%w: encoded response code", ErrInvalidResponse)
+	}
+	return append([]byte(nil), r.Payload...), nil
+}
+
 // StatusResponse is one of the one-byte terminal responses.
 type StatusResponse ResponseCode
 

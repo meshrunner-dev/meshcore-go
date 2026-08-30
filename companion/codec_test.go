@@ -219,6 +219,21 @@ func TestStatusAndErrorResponses(t *testing.T) {
 	}
 }
 
+func TestEncodedResponseCopiesDurableMailboxPayload(t *testing.T) {
+	raw := []byte{byte(ResponseContactMessageV3), 1, 2, 3}
+	got, err := MarshalResponse(EncodedResponse{Payload: raw})
+	if err != nil || !bytes.Equal(got, raw) {
+		t.Fatalf("encoded response = % X, %v", got, err)
+	}
+	got[0] = 0xff
+	if raw[0] != byte(ResponseContactMessageV3) {
+		t.Fatal("encoded response aliases durable payload")
+	}
+	if _, err := MarshalResponse(EncodedResponse{Payload: []byte{byte(PushMessagesWaiting)}}); err == nil {
+		t.Fatal("push accepted as synchronous mailbox response")
+	}
+}
+
 func TestEmptyRepeatRangesAndContactsEndAreExplicit(t *testing.T) {
 	got, err := MarshalResponse(AllowedRepeatFrequencies{})
 	if err != nil || !bytes.Equal(got, []byte{byte(ResponseAllowedRepeatFreq)}) {
