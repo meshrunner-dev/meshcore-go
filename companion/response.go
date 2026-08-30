@@ -63,6 +63,16 @@ func (r ContactsStart) MarshalBinary() ([]byte, error) {
 	return binary.LittleEndian.AppendUint32(out, r.Count), nil
 }
 
+// ContactResponse is one item in a contact-list stream or the result of a
+// by-key lookup. The fixed-width format is shared with AddUpdateContact.
+type ContactResponse struct {
+	Contact
+}
+
+func (r ContactResponse) MarshalBinary() ([]byte, error) {
+	return marshalContact(byte(ResponseContact), r.Contact), nil
+}
+
 // CurrentTime reports Unix seconds.
 type CurrentTime struct {
 	UnixSeconds uint32
@@ -200,6 +210,115 @@ func (r Sent) MarshalBinary() ([]byte, error) {
 	}
 	binary.LittleEndian.PutUint32(out[2:6], r.ExpectedACK)
 	binary.LittleEndian.PutUint32(out[6:10], r.TimeoutMillis)
+	return out, nil
+}
+
+// ExportedContact carries a complete signed MeshCore advert packet suitable
+// for CommandImportContact.
+type ExportedContact struct {
+	Packet []byte
+}
+
+func (r ExportedContact) MarshalBinary() ([]byte, error) {
+	if len(r.Packet) == 0 {
+		return nil, fmt.Errorf("%w: empty exported contact", ErrInvalidResponse)
+	}
+	return append([]byte{byte(ResponseExportContact)}, r.Packet...), nil
+}
+
+// ContactMessageV3 is the current mailbox format for a direct message. The
+// four-byte SignedPrefix is present only for signed-plain text.
+type ContactMessageV3 struct {
+	SNRx4        int8
+	SenderPrefix [6]byte
+	PathLen      uint8
+	TextType     uint8
+	UnixSeconds  uint32
+	SignedPrefix []byte
+	Text         string
+}
+
+func (r ContactMessageV3) MarshalBinary() ([]byte, error) {
+	if len(r.SignedPrefix) != 0 && (r.TextType != meshcore.TxtTypeSignedPlain || len(r.SignedPrefix) != 4) {
+		return nil, fmt.Errorf("%w: signed message prefix has %d bytes", ErrInvalidResponse, len(r.SignedPrefix))
+	}
+	out := []byte{byte(ResponseContactMessageV3), byte(r.SNRx4), 0, 0}
+	out = append(out, r.SenderPrefix[:]...)
+	out = append(out, r.PathLen, r.TextType)
+	out = binary.LittleEndian.AppendUint32(out, r.UnixSeconds)
+	out = append(out, r.SignedPrefix...)
+	return append(out, r.Text...), nil
+}
+
+// ChannelMessageV3 is the current mailbox format for group text.
+type ChannelMessageV3 struct {
+	SNRx4       int8
+	Channel     uint8
+	PathLen     uint8
+	TextType    uint8
+	UnixSeconds uint32
+	Text        string
+}
+
+func (r ChannelMessageV3) MarshalBinary() ([]byte, error) {
+	out := []byte{byte(ResponseChannelMessageV3), byte(r.SNRx4), 0, 0,
+		r.Channel, r.PathLen, r.TextType}
+	out = binary.LittleEndian.AppendUint32(out, r.UnixSeconds)
+	return append(out, r.Text...), nil
+}
+
+// ChannelData is the current mailbox format for group binary data.
+type ChannelData struct {
+	SNRx4    int8
+	Channel  uint8
+	PathLen  uint8
+	DataType uint16
+	Data     []byte
+}
+
+func (r ChannelData) MarshalBinary() ([]byte, error) {
+	if len(r.Data) > 255 {
+		return nil, fmt.Errorf("%w: channel data is %d bytes", ErrInvalidResponse, len(r.Data))
+	}
+	out := []byte{byte(ResponseChannelData), byte(r.SNRx4), 0, 0, r.Channel, r.PathLen}
+	out = binary.LittleEndian.AppendUint16(out, r.DataType)
+	out = append(out, byte(len(r.Data)))
+	return append(out, r.Data...), nil
+}
+
+// Push is an unsolicited application notification. Body excludes the push
+// code. It is deliberately generic because several reference pushes expose
+// protocol-family payloads whose codecs live outside the companion envelope.
+type Push struct {
+	Code PushCode
+	Body []byte
+}
+
+func (r Push) MarshalBinary() ([]byte, error) {
+	if r.Code < PushAdvert || r.Code > PushContactsFull {
+		return nil, fmt.Errorf("%w: push code 0x%02x", ErrInvalidResponse, uint8(r.Code))
+	}
+	return append([]byte{byte(r.Code)}, r.Body...), nil
+}
+
+// MessagesWaiting is the one-byte mailbox tickle sent whenever a connected
+// application has a newly queued item to synchronise.
+type MessagesWaiting struct{}
+
+func (MessagesWaiting) MarshalBinary() ([]byte, error) {
+	return []byte{byte(PushMessagesWaiting)}, nil
+}
+
+// SendConfirmed acknowledges a previously reported Sent.ExpectedACK value.
+type SendConfirmed struct {
+	ExpectedACK uint32
+	TripMillis  uint32
+}
+
+func (r SendConfirmed) MarshalBinary() ([]byte, error) {
+	out := []byte{byte(PushSendConfirmed)}
+	out = binary.LittleEndian.AppendUint32(out, r.ExpectedACK)
+	out = binary.LittleEndian.AppendUint32(out, r.TripMillis)
 	return out, nil
 }
 

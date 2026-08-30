@@ -77,6 +77,39 @@ type SetDeviceTime struct {
 func (SetDeviceTime) Code() CommandCode { return CommandSetDeviceTime }
 func (SetDeviceTime) isCommand()        {}
 
+// SendText asks the companion to originate one direct or flooded message for
+// a known contact. RecipientPrefix is the six-byte lookup key used by the
+// reference application protocol, not a full MeshCore public key.
+type SendText struct {
+	TextType        uint8
+	Attempt         uint8
+	UnixSeconds     uint32
+	RecipientPrefix [6]byte
+	Text            string
+}
+
+func (SendText) Code() CommandCode { return CommandSendText }
+func (SendText) isCommand()        {}
+
+// SendChannelText asks the companion to flood a plain-text group message.
+type SendChannelText struct {
+	TextType    uint8
+	Channel     uint8
+	UnixSeconds uint32
+	Text        string
+}
+
+func (SendChannelText) Code() CommandCode { return CommandSendChannelText }
+func (SendChannelText) isCommand()        {}
+
+// SendSelfAdvert asks for a zero-hop advert unless Flood is true.
+type SendSelfAdvert struct {
+	Flood bool
+}
+
+func (SendSelfAdvert) Code() CommandCode { return CommandSendSelfAdvert }
+func (SendSelfAdvert) isCommand()        {}
+
 // SetAdvertName changes the name carried by the station's advert.
 type SetAdvertName struct {
 	Name string
@@ -96,6 +129,61 @@ type SetAdvertLocation struct {
 
 func (SetAdvertLocation) Code() CommandCode { return CommandSetAdvertLatLon }
 func (SetAdvertLocation) isCommand()        {}
+
+// Contact is the companion application's durable view of one MeshCore peer.
+// PathLen is the encoded MeshCore path descriptor; 0xff means unknown. Path
+// always occupies 64 bytes on this wire even when only a prefix is meaningful.
+type Contact struct {
+	PublicKey        [32]byte
+	Type             uint8
+	Flags            uint8
+	PathLen          uint8
+	Path             [64]byte
+	Name             string
+	LastAdvertUnix   uint32
+	LatitudeE6       int32
+	LongitudeE6      int32
+	LastModifiedUnix uint32
+}
+
+// AddUpdateContact replaces or creates one contact. The encoder emits the
+// complete current layout; the decoder also accepts the two older tails that
+// omit location and/or the application-supplied last-modified time.
+type AddUpdateContact struct {
+	Contact
+	HasLocation     bool
+	HasLastModified bool
+}
+
+func (AddUpdateContact) Code() CommandCode { return CommandAddUpdateContact }
+func (AddUpdateContact) isCommand()        {}
+
+// ContactKey is used by commands that select a contact by full public key.
+type ContactKey struct {
+	Kind      CommandCode
+	PublicKey [32]byte
+}
+
+func (c ContactKey) Code() CommandCode { return c.Kind }
+func (ContactKey) isCommand()          {}
+
+// ExportContact selects a contact for export. Self exports this station's own
+// advert and therefore carries no key.
+type ExportContact struct {
+	Self      bool
+	PublicKey [32]byte
+}
+
+func (ExportContact) Code() CommandCode { return CommandExportContact }
+func (ExportContact) isCommand()        {}
+
+// ImportContact carries the exported signed advert packet verbatim.
+type ImportContact struct {
+	Packet []byte
+}
+
+func (ImportContact) Code() CommandCode { return CommandImportContact }
+func (ImportContact) isCommand()        {}
 
 // SetRadioParams is the station's requested LoRa waveform. Repeat is decoded
 // because it exists on the wire; a host remains responsible for refusing it
@@ -139,6 +227,19 @@ type SetChannel struct {
 
 func (SetChannel) Code() CommandCode { return CommandSetChannel }
 func (SetChannel) isCommand()        {}
+
+// SendChannelData originates a group datagram. PathLen is 0xff for a flood;
+// otherwise Path contains the exact encoded direct path bytes.
+type SendChannelData struct {
+	Channel  uint8
+	PathLen  uint8
+	Path     []byte
+	DataType uint16
+	Data     []byte
+}
+
+func (SendChannelData) Code() CommandCode { return CommandSendChannelData }
+func (SendChannelData) isCommand()        {}
 
 // SetAutoAddConfig controls which advert types become contacts automatically.
 type SetAutoAddConfig struct {
@@ -214,6 +315,24 @@ func DecodeCommand(payload []byte) (Command, error) {
 			return nil, err
 		}
 		return SetDeviceTime{UnixSeconds: binary.LittleEndian.Uint32(payload[1:5])}, nil
+	case CommandSendText:
+		if err := need(code, payload, 14); err != nil {
+			return nil, err
+		}
+		cmd := SendText{
+			TextType: payload[1], Attempt: payload[2],
+			UnixSeconds: binary.LittleEndian.Uint32(payload[3:7]), Text: string(payload[13:]),
+		}
+		copy(cmd.RecipientPrefix[:], payload[7:13])
+		return cmd, nil
+	case CommandSendChannelText:
+		if err := need(code, payload, 8); err != nil {
+			return nil, err
+		}
+		return SendChannelText{TextType: payload[1], Channel: payload[2],
+			UnixSeconds: binary.LittleEndian.Uint32(payload[3:7]), Text: string(payload[7:])}, nil
+	case CommandSendSelfAdvert:
+		return SendSelfAdvert{Flood: len(payload) >= 2 && payload[1] == 1}, nil
 	case CommandSetAdvertName:
 		if err := need(code, payload, 2); err != nil {
 			return nil, err
@@ -232,6 +351,26 @@ func DecodeCommand(payload []byte) (Command, error) {
 			cmd.HasAltitude = true
 		}
 		return cmd, nil
+	case CommandAddUpdateContact:
+		return decodeContactCommand(code, payload)
+	case CommandResetPath, CommandRemoveContact, CommandShareContact, CommandGetContactByKey:
+		if err := need(code, payload, 33); err != nil {
+			return nil, err
+		}
+		cmd := ContactKey{Kind: code}
+		copy(cmd.PublicKey[:], payload[1:33])
+		return cmd, nil
+	case CommandExportContact:
+		cmd := ExportContact{Self: len(payload) < 33}
+		if !cmd.Self {
+			copy(cmd.PublicKey[:], payload[1:33])
+		}
+		return cmd, nil
+	case CommandImportContact:
+		if err := need(code, payload, 99); err != nil {
+			return nil, err
+		}
+		return ImportContact{Packet: append([]byte(nil), payload[1:]...)}, nil
 	case CommandSetRadioParams:
 		if err := need(code, payload, 11); err != nil {
 			return nil, err
@@ -266,6 +405,25 @@ func DecodeCommand(payload []byte) (Command, error) {
 		cmd := SetChannel{Index: payload[1], Name: cString(payload[2:34])}
 		copy(cmd.Secret[:], payload[34:50])
 		return cmd, nil
+	case CommandSendChannelData:
+		if err := need(code, payload, 5); err != nil {
+			return nil, err
+		}
+		pathLen := payload[2]
+		pathBytes := 0
+		if pathLen != 0xff {
+			if pathLen>>6 == 3 || int(pathLen&63)*(int(pathLen>>6)+1) > 64 {
+				return nil, fmt.Errorf("%w: command %d path descriptor 0x%02x", ErrMalformedCommand, code, pathLen)
+			}
+			pathBytes = int(pathLen&63) * (int(pathLen>>6) + 1)
+		}
+		if err := need(code, payload, 5+pathBytes); err != nil {
+			return nil, err
+		}
+		i := 3 + pathBytes
+		return SendChannelData{Channel: payload[1], PathLen: pathLen,
+			Path: append([]byte(nil), payload[3:i]...), DataType: binary.LittleEndian.Uint16(payload[i : i+2]),
+			Data: append([]byte(nil), payload[i+2:]...)}, nil
 	case CommandSetAutoAddConfig:
 		if err := need(code, payload, 2); err != nil {
 			return nil, err
@@ -306,13 +464,41 @@ func DecodeCommand(payload []byte) (Command, error) {
 		cmd := SetDefaultFloodScope{Name: cString(payload[1:32])}
 		copy(cmd.Key[:], payload[32:48])
 		return cmd, nil
-	case CommandGetDeviceTime, CommandSendSelfAdvert, CommandSyncNextMessage,
+	case CommandGetDeviceTime, CommandSyncNextMessage,
 		CommandGetBatteryAndStorage, CommandGetTuningParams, CommandGetAutoAddConfig,
 		CommandGetAllowedRepeatFreq, CommandGetDefaultFloodScope:
 		return SimpleCommand{Kind: code}, nil
 	default:
 		return UnknownCommand{Kind: code, Body: append([]byte(nil), payload[1:]...)}, nil
 	}
+}
+
+func decodeContactCommand(code CommandCode, payload []byte) (Command, error) {
+	// Through last_advert_timestamp is the oldest complete layout. The
+	// reference's outer length check is shorter than what it subsequently
+	// reads; accepting that undefined read would not be a compatible format.
+	if err := need(code, payload, 136); err != nil {
+		return nil, err
+	}
+	cmd := AddUpdateContact{}
+	copy(cmd.PublicKey[:], payload[1:33])
+	cmd.Type, cmd.Flags, cmd.PathLen = payload[33], payload[34], payload[35]
+	if cmd.PathLen != 0xff && (cmd.PathLen>>6 == 3 || int(cmd.PathLen&63)*(int(cmd.PathLen>>6)+1) > 64) {
+		return nil, fmt.Errorf("%w: command %d path descriptor 0x%02x", ErrMalformedCommand, code, cmd.PathLen)
+	}
+	copy(cmd.Path[:], payload[36:100])
+	cmd.Name = cString(payload[100:132])
+	cmd.LastAdvertUnix = binary.LittleEndian.Uint32(payload[132:136])
+	if len(payload) >= 144 {
+		cmd.LatitudeE6 = int32(binary.LittleEndian.Uint32(payload[136:140]))
+		cmd.LongitudeE6 = int32(binary.LittleEndian.Uint32(payload[140:144]))
+		cmd.HasLocation = true
+	}
+	if len(payload) >= 148 {
+		cmd.LastModifiedUnix = binary.LittleEndian.Uint32(payload[144:148])
+		cmd.HasLastModified = true
+	}
+	return cmd, nil
 }
 
 func need(code CommandCode, payload []byte, n int) error {

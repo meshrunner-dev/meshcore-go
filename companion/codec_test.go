@@ -48,9 +48,15 @@ func TestTypedCommandsRoundTrip(t *testing.T) {
 		GetContacts{Since: 42, HasSince: true}, SetDeviceTime{UnixSeconds: 1_800_000_000},
 		SetAdvertName{Name: "Paris"},
 		SetAdvertLocation{LatitudeE6: 48_856_600, LongitudeE6: 2_352_200, Altitude: 35, HasAltitude: true},
+		SendText{TextType: 0, Attempt: 2, UnixSeconds: 1_800_000_000,
+			RecipientPrefix: [6]byte{1, 2, 3, 4, 5, 6}, Text: "hello"},
+		SendChannelText{TextType: 0, Channel: 1, UnixSeconds: 1_800_000_001, Text: "ops"},
+		SendSelfAdvert{}, SendSelfAdvert{Flood: true},
 		SetRadioParams{FrequencyKHz: 869_525, BandwidthHz: 62_500, Spreading: 8, CodingRate: 5},
 		SetRadioTXPower{PowerDBm: -5}, GetChannel{Index: 2},
 		SetChannel{Index: 1, Name: "ops", Secret: [16]byte{1, 2, 3}},
+		SendChannelData{Channel: 1, PathLen: 0xff, DataType: 42, Data: []byte{7, 8}},
+		SendChannelData{Channel: 1, PathLen: 0x02, Path: []byte{4, 5}, DataType: 43},
 		SetAutoAddConfig{Flags: 0x0e, MaxHops: 4}, SetPathHashMode{Mode: 2},
 		SetFloodScope{Unscoped: true}, SetFloodScope{Null: true}, SetFloodScope{Key: [16]byte{9}},
 		SetDefaultFloodScope{Name: "fr", Key: [16]byte{8}}, SetDefaultFloodScope{Clear: true},
@@ -70,6 +76,80 @@ func TestTypedCommandsRoundTrip(t *testing.T) {
 		if decoded.Code() != command.Code() {
 			t.Errorf("%T code = %d after round trip, want %d", command, decoded.Code(), command.Code())
 		}
+	}
+}
+
+func TestContactCommandAndResponseGolden(t *testing.T) {
+	contact := Contact{
+		PublicKey: [32]byte{0: 0xa1, 31: 0xaf}, Type: 1, Flags: 6, PathLen: 0x42,
+		Path: [64]byte{0: 0x11, 5: 0x22}, Name: "Paris", LastAdvertUnix: 0x11223344,
+		LatitudeE6: 48_856_600, LongitudeE6: 2_352_200, LastModifiedUnix: 0x55667788,
+	}
+	wire, err := MarshalCommand(AddUpdateContact{Contact: contact, HasLocation: true, HasLastModified: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(wire) != 148 || wire[0] != byte(CommandAddUpdateContact) || wire[33] != 1 ||
+		wire[34] != 6 || wire[35] != 0x42 || wire[36] != 0x11 || wire[41] != 0x22 ||
+		string(bytes.TrimRight(wire[100:132], "\x00")) != "Paris" ||
+		binary.LittleEndian.Uint32(wire[132:136]) != 0x11223344 ||
+		int32(binary.LittleEndian.Uint32(wire[136:140])) != 48_856_600 ||
+		binary.LittleEndian.Uint32(wire[144:148]) != 0x55667788 {
+		t.Fatalf("contact command = % X", wire)
+	}
+	decoded, err := DecodeCommand(wire)
+	got, ok := decoded.(AddUpdateContact)
+	if err != nil || !ok || got.Contact != contact || !got.HasLocation || !got.HasLastModified {
+		t.Fatalf("decoded contact = %#v, %v", decoded, err)
+	}
+
+	response, err := MarshalResponse(ContactResponse{Contact: contact})
+	if err != nil || len(response) != 148 || response[0] != byte(ResponseContact) ||
+		!bytes.Equal(response[1:], wire[1:]) {
+		t.Fatalf("contact response = % X, %v", response, err)
+	}
+}
+
+func TestDecodeContactAcceptsReferenceOptionalTails(t *testing.T) {
+	base := make([]byte, 136)
+	base[0], base[35] = byte(CommandAddUpdateContact), 0xff
+	for _, n := range []int{136, 144, 148} {
+		wire := append([]byte(nil), base...)
+		wire = append(wire, make([]byte, n-len(wire))...)
+		decoded, err := DecodeCommand(wire)
+		got, ok := decoded.(AddUpdateContact)
+		if err != nil || !ok || got.HasLocation != (n >= 144) || got.HasLastModified != (n >= 148) {
+			t.Errorf("length %d = %#v, %v", n, decoded, err)
+		}
+	}
+	if _, err := DecodeCommand(base[:135]); !errors.Is(err, ErrMalformedCommand) {
+		t.Fatalf("short contact error = %v", err)
+	}
+}
+
+func TestMailboxResponsesGolden(t *testing.T) {
+	direct, err := MarshalResponse(ContactMessageV3{
+		SNRx4: -9, SenderPrefix: [6]byte{1, 2, 3, 4, 5, 6}, PathLen: 0xff,
+		TextType: 0, UnixSeconds: 0x11223344, Text: "hi",
+	})
+	wantDirect := []byte{byte(ResponseContactMessageV3), 0xf7, 0, 0, 1, 2, 3, 4, 5, 6,
+		0xff, 0, 0x44, 0x33, 0x22, 0x11, 'h', 'i'}
+	if err != nil || !bytes.Equal(direct, wantDirect) {
+		t.Fatalf("direct mailbox = % X, %v", direct, err)
+	}
+	group, err := MarshalResponse(ChannelMessageV3{
+		SNRx4: 8, Channel: 3, PathLen: 2, TextType: 0, UnixSeconds: 0x01020304, Text: "ok",
+	})
+	wantGroup := []byte{byte(ResponseChannelMessageV3), 8, 0, 0, 3, 2, 0,
+		4, 3, 2, 1, 'o', 'k'}
+	if err != nil || !bytes.Equal(group, wantGroup) {
+		t.Fatalf("group mailbox = % X, %v", group, err)
+	}
+	data, err := MarshalResponse(ChannelData{SNRx4: -4, Channel: 2, PathLen: 0xff,
+		DataType: 0x1234, Data: []byte{9, 8}})
+	wantData := []byte{byte(ResponseChannelData), 0xfc, 0, 0, 2, 0xff, 0x34, 0x12, 2, 9, 8}
+	if err != nil || !bytes.Equal(data, wantData) {
+		t.Fatalf("channel data = % X, %v", data, err)
 	}
 }
 
