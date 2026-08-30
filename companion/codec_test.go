@@ -306,6 +306,13 @@ func TestMailboxResponsesGolden(t *testing.T) {
 	}
 }
 
+func TestLoginExpectedACKReferenceBytes(t *testing.T) {
+	publicKey := [meshcore.PubKeySize]byte{1, 2, 3, 4, 5}
+	if got := LoginExpectedACK(publicKey); got != 0x04030201 {
+		t.Fatalf("login expected ACK = %08x, want 04030201", got)
+	}
+}
+
 func TestDecodeChannelRejectsReferenceUnsupportedSecret(t *testing.T) {
 	wire := make([]byte, 66)
 	wire[0] = byte(CommandSetChannel)

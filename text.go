@@ -1,6 +1,7 @@
 package meshcore
 
 import (
+	"crypto/rand"
 	"encoding/binary"
 	"fmt"
 	"strings"
@@ -26,7 +27,10 @@ type TextPlaintext struct {
 	Timestamp time.Time
 	Type      uint8 // one of TxtType*
 	Attempt   uint8 // retransmission counter
-	Text      string
+	// SignedPrefix is the sender's four-byte synchronisation prefix on
+	// signed-plain messages. It is empty for every other subtype.
+	SignedPrefix []byte
+	Text         string
 }
 
 // BuildTextPlaintext builds the plaintext of a plain or CLI text
@@ -70,7 +74,11 @@ func ParseTextPlaintext(plain []byte) (*TextPlaintext, error) {
 	body := plain[5:]
 	// A signed message carries a 4-byte prefix (the sender's sync time)
 	// ahead of the text.
-	if m.Type == TxtTypeSignedPlain && len(body) >= 4 {
+	if m.Type == TxtTypeSignedPlain {
+		if len(body) < 4 {
+			return nil, ErrShortFrame
+		}
+		m.SignedPrefix = append([]byte(nil), body[:4]...)
 		body = body[4:]
 	}
 	text, tail := splitCString(body)
@@ -81,12 +89,91 @@ func ParseTextPlaintext(plain []byte) (*TextPlaintext, error) {
 	return m, nil
 }
 
+// BuildTextAckBody creates the ACK payload returned for one decrypted text
+// plaintext. Plain text carries its CRC, extended-attempt byte and one random
+// uniqueness byte; signed text carries only its CRC; CLI data expects no ACK
+// body. ackPubKey is the public key the reference hashes for this subtype:
+// the sender's key for plain text and the receiver's key for signed text.
+//
+// Reference: BaseChatMesh onMessageRecv and onSignedMessageRecv.
+func BuildTextAckBody(plain, ackPubKey []byte) ([]byte, error) {
+	message, err := ParseTextPlaintext(plain)
+	if err != nil {
+		return nil, err
+	}
+	bodyOffset := 5
+	if message.Type == TxtTypeSignedPlain {
+		if len(message.SignedPrefix) != 4 {
+			return nil, ErrShortFrame
+		}
+		bodyOffset += len(message.SignedPrefix)
+	}
+	if bodyOffset+len(message.Text) > len(plain) {
+		return nil, ErrShortFrame
+	}
+	preimage := plain[:bodyOffset+len(message.Text)]
+	switch message.Type {
+	case TxtTypePlain:
+		ack := make([]byte, 6)
+		binary.LittleEndian.PutUint32(ack, AckCRC(preimage, ackPubKey))
+		if tailAt := bodyOffset + len(message.Text) + 1; tailAt < len(plain) {
+			ack[4] = plain[tailAt]
+		}
+		if _, err := rand.Read(ack[5:]); err != nil {
+			return nil, err
+		}
+		return ack, nil
+	case TxtTypeSignedPlain:
+		ack := make([]byte, 4)
+		binary.LittleEndian.PutUint32(ack, AckCRC(preimage, ackPubKey))
+		return ack, nil
+	case TxtTypeCLIData:
+		return nil, nil
+	default:
+		return nil, fmt.Errorf("%w: text subtype %d has no ACK", ErrBadPayloadType, message.Type)
+	}
+}
+
 // GroupTextPlaintext is the decrypted content of a GRP_TXT — a channel
 // message whose text is prefixed with the sender's name.
 type GroupTextPlaintext struct {
 	Timestamp time.Time
 	Sender    string
 	Text      string
+}
+
+// GroupDataPlaintext is the decrypted content of GRP_DATA.
+type GroupDataPlaintext struct {
+	Type uint16
+	Data []byte
+}
+
+// BuildGroupData builds the inner GRP_DATA plaintext: data type, byte length,
+// then the opaque application bytes. Seal it with BuildGroupDatagram.
+func BuildGroupData(dataType uint16, data []byte) ([]byte, error) {
+	if len(data) > 255 {
+		return nil, ErrPayloadFull
+	}
+	out := make([]byte, 0, 3+len(data))
+	out = binary.LittleEndian.AppendUint16(out, dataType)
+	out = append(out, byte(len(data)))
+	return append(out, data...), nil
+}
+
+// ParseGroupData decodes an inner GRP_DATA plaintext and refuses a declared
+// length that the decrypted bytes do not contain.
+func ParseGroupData(plain []byte) (*GroupDataPlaintext, error) {
+	if len(plain) < 3 {
+		return nil, ErrShortFrame
+	}
+	length := int(plain[2])
+	if len(plain) < 3+length {
+		return nil, ErrShortFrame
+	}
+	return &GroupDataPlaintext{
+		Type: binary.LittleEndian.Uint16(plain),
+		Data: append([]byte(nil), plain[3:3+length]...),
+	}, nil
 }
 
 // BuildGroupText builds a GRP_TXT plaintext: timestamp, a zero flags

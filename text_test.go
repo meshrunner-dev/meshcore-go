@@ -1,7 +1,10 @@
 package meshcore
 
 import (
+	"bytes"
+	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"testing"
 	"time"
 )
@@ -83,6 +86,58 @@ func TestTextPlaintextAckCRCExcludesTail(t *testing.T) {
 	}
 }
 
+func TestBuildTextAckBodyMatchesReferenceVariants(t *testing.T) {
+	plainKey := bytes.Repeat([]byte{0x42}, PubKeySize)
+	plain := BuildTextPlaintextAttempt(time.Unix(0x11223344, 0), TxtTypePlain, "hello", 7)
+	ack, err := BuildTextAckBody(plain, plainKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ack) != 6 {
+		t.Fatalf("plain ACK length = %d, want 6", len(ack))
+	}
+	if got, want := binary.LittleEndian.Uint32(ack), AckCRC(plain[:5+len("hello")], plainKey); got != want {
+		t.Errorf("plain ACK CRC = %08x, want %08x", got, want)
+	}
+	if ack[4] != 7 {
+		t.Errorf("plain ACK extended attempt = %d, want 7", ack[4])
+	}
+
+	signedKey := bytes.Repeat([]byte{0x24}, PubKeySize)
+	signed := BuildTextPlaintext(time.Unix(0x55667788, 0), TxtTypeSignedPlain, "")
+	signed = append(signed, 1, 2, 3, 4)
+	signed = append(signed, "signed"...)
+	ack, err = BuildTextAckBody(signed, signedKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ack) != 4 {
+		t.Fatalf("signed ACK length = %d, want 4", len(ack))
+	}
+	if got, want := binary.LittleEndian.Uint32(ack), AckCRC(signed, signedKey); got != want {
+		t.Errorf("signed ACK CRC = %08x, want %08x", got, want)
+	}
+	parsed, err := ParseTextPlaintext(signed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(parsed.SignedPrefix, []byte{1, 2, 3, 4}) || parsed.Text != "signed" {
+		t.Errorf("signed parse = %+v", parsed)
+	}
+
+	cli := BuildTextPlaintext(time.Unix(1, 0), TxtTypeCLIData, "output")
+	ack, err = BuildTextAckBody(cli, plainKey)
+	if err != nil || ack != nil {
+		t.Errorf("CLI ACK = %x, %v; want nil, nil", ack, err)
+	}
+	if _, err := BuildTextAckBody(BuildTextPlaintext(time.Unix(1, 0), TxtTypeCLICommand, "cmd"), plainKey); !errors.Is(err, ErrBadPayloadType) {
+		t.Errorf("CLI command ACK error = %v", err)
+	}
+	if _, err := ParseTextPlaintext(BuildTextPlaintext(time.Unix(1, 0), TxtTypeSignedPlain, "x")); !errors.Is(err, ErrShortFrame) {
+		t.Errorf("short signed text error = %v", err)
+	}
+}
+
 func TestGroupTextRoundTrip(t *testing.T) {
 	at := time.Unix(1_700_000_500, 0)
 	plain := BuildGroupText(at, "alice", "hey everyone")
@@ -104,5 +159,44 @@ func TestGroupTextRejectsSubtype(t *testing.T) {
 	plain[4] = 1 << 2 // a non-plain subtype
 	if _, err := ParseGroupText(plain); err == nil {
 		t.Error("accepted an unsupported group text subtype")
+	}
+}
+
+func TestGroupDataReferenceBytesAndRoundTrip(t *testing.T) {
+	plain, err := BuildGroupData(0x1234, []byte{1, 2, 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []byte{0x34, 0x12, 3, 1, 2, 3}
+	if !bytes.Equal(plain, want) {
+		t.Fatalf("group data = % X, want % X", plain, want)
+	}
+
+	// Cipher padding is outside the declared application bytes.
+	padded := append(append([]byte(nil), plain...), 0, 0, 0)
+	got, err := ParseGroupData(padded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Type != 0x1234 || !bytes.Equal(got.Data, []byte{1, 2, 3}) {
+		t.Errorf("group data parse = %+v", got)
+	}
+	padded[3] = 9
+	if got.Data[0] != 1 {
+		t.Error("parsed group data aliases its input")
+	}
+
+	zero, err := BuildGroupData(0, nil)
+	if err != nil || !bytes.Equal(zero, []byte{0, 0, 0}) {
+		t.Errorf("zero-type empty group data = % X, %v", zero, err)
+	}
+	if _, err := ParseGroupData([]byte{1, 2}); !errors.Is(err, ErrShortFrame) {
+		t.Errorf("short group data error = %v", err)
+	}
+	if _, err := ParseGroupData([]byte{1, 2, 2, 9}); !errors.Is(err, ErrShortFrame) {
+		t.Errorf("truncated group data error = %v", err)
+	}
+	if _, err := BuildGroupData(1, make([]byte, 256)); !errors.Is(err, ErrPayloadFull) {
+		t.Errorf("oversized group data error = %v", err)
 	}
 }

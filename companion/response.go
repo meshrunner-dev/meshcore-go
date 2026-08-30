@@ -219,6 +219,13 @@ type Sent struct {
 	TimeoutMillis uint32
 }
 
+// LoginExpectedACK returns the correlation value a companion reports after
+// sending a login request. The reference copies the first four bytes of the
+// remote contact's public key into the Sent response.
+func LoginExpectedACK(publicKey [meshcore.PubKeySize]byte) uint32 {
+	return binary.LittleEndian.Uint32(publicKey[:4])
+}
+
 func (r Sent) MarshalBinary() ([]byte, error) {
 	out := make([]byte, 10)
 	out[0] = byte(ResponseSent)
