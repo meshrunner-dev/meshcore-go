@@ -79,7 +79,7 @@ func TestTypedCommandsRoundTrip(t *testing.T) {
 		SetChannel{Index: 1, Name: "ops", Secret: [16]byte{1, 2, 3}},
 		SendChannelData{Channel: 1, PathLen: 0xff, DataType: 42, Data: []byte{7, 8}},
 		SendChannelData{Channel: 1, PathLen: 0x02, Path: []byte{4, 5}, DataType: 43},
-		SetAutoAddConfig{Flags: 0x0e, MaxHops: 4}, SetPathHashMode{Mode: 2},
+		SetAutoAddConfig{Flags: 0x0e, MaxHops: 4, HasMaxHops: true}, SetPathHashMode{Mode: 2},
 		SetFloodScope{Unscoped: true}, SetFloodScope{Null: true}, SetFloodScope{Key: [16]byte{9}},
 		SetDefaultFloodScope{Name: "fr", Key: [16]byte{8}}, SetDefaultFloodScope{Clear: true},
 		SimpleCommand{Kind: CommandSyncNextMessage},
@@ -123,6 +123,23 @@ func TestExtendedCommandsGolden(t *testing.T) {
 	if err != nil || len(telemetry) != 36 || !bytes.Equal(telemetry[:5], []byte{39, 1, 2, 3, 0xa1}) ||
 		telemetry[35] != 0xaf {
 		t.Fatalf("telemetry command = % X, %v", telemetry, err)
+	}
+}
+
+func TestAutoAddMaxHopsPresence(t *testing.T) {
+	decoded, err := DecodeCommand([]byte{byte(CommandSetAutoAddConfig), 0x0e})
+	short, ok := decoded.(SetAutoAddConfig)
+	if err != nil || !ok || short.Flags != 0x0e || short.HasMaxHops {
+		t.Fatalf("short auto-add = %#v, %v", decoded, err)
+	}
+	decoded, err = DecodeCommand([]byte{byte(CommandSetAutoAddConfig), 0x0e, 0})
+	complete, ok := decoded.(SetAutoAddConfig)
+	if err != nil || !ok || !complete.HasMaxHops || complete.MaxHops != 0 {
+		t.Fatalf("complete auto-add = %#v, %v", decoded, err)
+	}
+	wire, err := MarshalCommand(SetAutoAddConfig{Flags: 1})
+	if err != nil || !bytes.Equal(wire, []byte{byte(CommandSetAutoAddConfig), 1}) {
+		t.Fatalf("short auto-add wire = % X, %v", wire, err)
 	}
 }
 

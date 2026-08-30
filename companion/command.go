@@ -422,8 +422,9 @@ func (SendChannelData) isCommand()        {}
 
 // SetAutoAddConfig controls which advert types become contacts automatically.
 type SetAutoAddConfig struct {
-	Flags   uint8
-	MaxHops uint8
+	Flags      uint8
+	MaxHops    uint8
+	HasMaxHops bool
 }
 
 func (SetAutoAddConfig) Code() CommandCode { return CommandSetAutoAddConfig }
@@ -759,6 +760,7 @@ func DecodeCommand(payload []byte) (Command, error) {
 		cmd := SetAutoAddConfig{Flags: payload[1]}
 		if len(payload) >= 3 {
 			cmd.MaxHops = min(payload[2], 64)
+			cmd.HasMaxHops = true
 		}
 		return cmd, nil
 	case CommandSetPathHashMode:

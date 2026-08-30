@@ -203,7 +203,10 @@ func MarshalCommand(command Command) ([]byte, error) {
 		out = binary.LittleEndian.AppendUint16(out, c.DataType)
 		out = append(out, c.Data...)
 	case SetAutoAddConfig:
-		out = []byte{byte(CommandSetAutoAddConfig), c.Flags, min(c.MaxHops, 64)}
+		out = []byte{byte(CommandSetAutoAddConfig), c.Flags}
+		if c.HasMaxHops || c.MaxHops != 0 {
+			out = append(out, min(c.MaxHops, 64))
+		}
 	case SetPathHashMode:
 		out = []byte{byte(CommandSetPathHashMode), 0, c.Mode}
 	case SetFloodScope:
