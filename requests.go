@@ -206,7 +206,17 @@ func FrameKeepAliveRequest(syncSince uint32) []byte {
 // FrameTelemetryRequest builds the reference's telemetry request body and
 // fills its four-byte uniqueness tail from the system CSPRNG.
 func FrameTelemetryRequest(inversePermissions uint8) ([]byte, error) {
-	out := []byte{ReqGetTelemetry, inversePermissions, 0, 0, 0, 0, 0, 0, 0}
+	return frameStandardRequest(ReqGetTelemetry, inversePermissions)
+}
+
+// FrameStatusRequest builds the reference's status request body, including
+// the otherwise reserved bytes and uniqueness tail emitted by BaseChatMesh.
+func FrameStatusRequest() ([]byte, error) {
+	return frameStandardRequest(ReqGetStatus, 0)
+}
+
+func frameStandardRequest(kind, option uint8) ([]byte, error) {
+	out := []byte{kind, option, 0, 0, 0, 0, 0, 0, 0}
 	if _, err := rand.Read(out[5:9]); err != nil {
 		return nil, err
 	}

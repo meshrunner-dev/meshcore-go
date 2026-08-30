@@ -119,6 +119,13 @@ func TestCompanionRequestBodies(t *testing.T) {
 	if len(telemetry) != 9 || !bytes.Equal(telemetry[:5], []byte{ReqGetTelemetry, 0xfe, 0, 0, 0}) {
 		t.Fatalf("telemetry request = % X", telemetry)
 	}
+	status, err := FrameStatusRequest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(status) != 9 || !bytes.Equal(status[:5], []byte{ReqGetStatus, 0, 0, 0, 0}) {
+		t.Fatalf("status request = % X", status)
+	}
 }
 
 func TestRepeaterStatsRoundTrip(t *testing.T) {
