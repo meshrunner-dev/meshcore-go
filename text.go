@@ -15,8 +15,9 @@ import (
 // Text message subtypes (the flags byte's upper six bits).
 const (
 	TxtTypePlain       uint8 = 0 // a plain text message
-	TxtTypeCLIData     uint8 = 1 // a CLI command
+	TxtTypeCLIData     uint8 = 1 // CLI output
 	TxtTypeSignedPlain uint8 = 2 // plain text, signed by the sender
+	TxtTypeCLICommand  uint8 = 3 // an explicit CLI command
 )
 
 // TextPlaintext is the decrypted content of a TXT_MSG (the plaintext

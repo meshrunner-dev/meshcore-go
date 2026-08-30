@@ -12,9 +12,13 @@ func TestTextPlaintextReferenceBytes(t *testing.T) {
 	if got := hex.EncodeToString(BuildTextPlaintext(at, TxtTypePlain, "hi")); got != "44332211006869" {
 		t.Errorf("plain = %s, want 44332211006869", got)
 	}
-	// CLI: the type rides in bits 2+, so flags = 1<<2 = 0x04.
+	// CLI data: the type rides in bits 2+, so flags = 1<<2 = 0x04.
 	if got := hex.EncodeToString(BuildTextPlaintext(at, TxtTypeCLIData, "hi")); got != "44332211046869" {
-		t.Errorf("cli = %s, want 44332211046869", got)
+		t.Errorf("cli data = %s, want 44332211046869", got)
+	}
+	// Explicit CLI command: flags = 3<<2 = 0x0c.
+	if got := hex.EncodeToString(BuildTextPlaintext(at, TxtTypeCLICommand, "hi")); got != "443322110c6869" {
+		t.Errorf("cli command = %s, want 443322110c6869", got)
 	}
 }
 
@@ -27,6 +31,7 @@ func TestTextPlaintextRoundTrip(t *testing.T) {
 	}{
 		{TxtTypePlain, "hello world", 0},
 		{TxtTypeCLIData, "get status", 2},
+		{TxtTypeCLICommand, "region list", 0},
 		{TxtTypePlain, "retry me", 7}, // >3: extended attempt tail
 		{TxtTypePlain, "", 0},
 	} {
