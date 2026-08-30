@@ -366,8 +366,8 @@ func TestStatusAndErrorResponses(t *testing.T) {
 	if err != nil || !bytes.Equal(got, []byte{byte(ResponseOK)}) {
 		t.Fatalf("OK = % X, %v", got, err)
 	}
-	got, err = MarshalResponse(ErrorResponse{Code: ErrorBadState})
-	if err != nil || !bytes.Equal(got, []byte{byte(ResponseError), byte(ErrorBadState)}) {
+	got, err = MarshalResponse(ErrorResponse{Code: ErrBadState})
+	if err != nil || !bytes.Equal(got, []byte{byte(ResponseError), byte(ErrBadState)}) {
 		t.Fatalf("error = % X, %v", got, err)
 	}
 }

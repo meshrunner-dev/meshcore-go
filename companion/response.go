@@ -8,6 +8,8 @@ import (
 	meshcore "meshrunner.dev/pkg/meshcore"
 )
 
+// ErrInvalidResponse reports a response that cannot be represented by the
+// reference companion wire format.
 var ErrInvalidResponse = errors.New("invalid companion response")
 
 // Response is one synchronous response or unsolicited push payload. Marshal
@@ -46,7 +48,7 @@ func (r StatusResponse) MarshalBinary() ([]byte, error) {
 
 // ErrorResponse carries a reference error code.
 type ErrorResponse struct {
-	Code ErrorCode
+	Code CommandError
 }
 
 func (r ErrorResponse) MarshalBinary() ([]byte, error) {

@@ -28,7 +28,7 @@ func TestTCPEnvelopeGolden(t *testing.T) {
 }
 
 func TestReadFrameHandlesFragmentedInput(t *testing.T) {
-	wire := []byte{'>', 3, 0, byte(ResponseError), byte(ErrorBadState), 0x7f}
+	wire := []byte{'>', 3, 0, byte(ResponseError), byte(ErrBadState), 0x7f}
 	got, err := ReadFrame(&oneByteReader{r: bytes.NewReader(wire)}, ToApplication)
 	if err != nil {
 		t.Fatalf("ReadFrame: %v", err)

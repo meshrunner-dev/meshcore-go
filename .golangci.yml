@@ -74,6 +74,12 @@ linters:
         linters:
           - forbidigo
 
+      # Code and MarshalBinary are small implementations of the documented
+      # Command and Response interfaces. Repeating the interface sentence on
+      # every concrete wire type would obscure the type-level protocol docs.
+      - linters: [revive]
+        source: '^func \([^)]*\) (Code|MarshalBinary)\('
+
       # Test files: hex/byte vector tables trip length and duplication
       # linters, shared vectors live in package-level variables, and
       # error paths are asserted, not propagated.

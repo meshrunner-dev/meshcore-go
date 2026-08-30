@@ -137,34 +137,35 @@ const (
 	PushContactsFull          PushCode = 0x90
 )
 
-// ErrorCode is carried in a ResponseError frame.
-type ErrorCode uint8
+// CommandError is carried in a ResponseError frame. Its numeric value is the
+// reference protocol's error code.
+type CommandError uint8
 
 // Error codes from examples/companion_radio/MyMesh.cpp.
 const (
-	ErrorUnsupportedCommand ErrorCode = 1
-	ErrorNotFound           ErrorCode = 2
-	ErrorTableFull          ErrorCode = 3
-	ErrorBadState           ErrorCode = 4
-	ErrorFileIO             ErrorCode = 5
-	ErrorIllegalArgument    ErrorCode = 6
+	ErrUnsupportedCommand CommandError = 1
+	ErrNotFound           CommandError = 2
+	ErrTableFull          CommandError = 3
+	ErrBadState           CommandError = 4
+	ErrFileIO             CommandError = 5
+	ErrIllegalArgument    CommandError = 6
 )
 
 // Error makes a companion error usable as a Go error while retaining the
 // exact value that belongs on the wire.
-func (e ErrorCode) Error() string {
+func (e CommandError) Error() string {
 	switch e {
-	case ErrorUnsupportedCommand:
+	case ErrUnsupportedCommand:
 		return "unsupported command"
-	case ErrorNotFound:
+	case ErrNotFound:
 		return "not found"
-	case ErrorTableFull:
+	case ErrTableFull:
 		return "table full"
-	case ErrorBadState:
+	case ErrBadState:
 		return "bad state"
-	case ErrorFileIO:
+	case ErrFileIO:
 		return "file I/O"
-	case ErrorIllegalArgument:
+	case ErrIllegalArgument:
 		return "illegal argument"
 	default:
 		return fmt.Sprintf("companion error %d", uint8(e))
@@ -174,6 +175,7 @@ func (e ErrorCode) Error() string {
 // StatsType selects a response family for CommandGetStats.
 type StatsType uint8
 
+// Stats response families defined by the reference companion protocol.
 const (
 	StatsCore    StatsType = 0
 	StatsRadio   StatsType = 1

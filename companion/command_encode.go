@@ -6,6 +6,8 @@ import (
 )
 
 // MarshalCommand encodes one typed command including its leading code.
+//
+//nolint:cyclop,funlen,gocognit,gocyclo,maintidx // Flat wire-registry cases are independent.
 func MarshalCommand(command Command) ([]byte, error) {
 	if command == nil {
 		return nil, fmt.Errorf("%w: nil command", ErrMalformedCommand)
@@ -168,7 +170,8 @@ func MarshalCommand(command Command) ([]byte, error) {
 		out = append(out, ':')
 		out = append(out, c.Value...)
 	case GetAdvertPath:
-		out = []byte{byte(CommandGetAdvertPath), c.Reserved}
+		out = make([]byte, 0, 2+len(c.PublicKey))
+		out = append(out, byte(CommandGetAdvertPath), c.Reserved)
 		out = append(out, c.PublicKey[:]...)
 	case Reboot:
 		out = []byte{byte(CommandReboot), 'r', 'e', 'b', 'o', 'o', 't'}
@@ -183,7 +186,8 @@ func MarshalCommand(command Command) ([]byte, error) {
 		if len(c.Packet) < 2 {
 			return nil, fmt.Errorf("%w: raw packet has %d bytes", ErrMalformedCommand, len(c.Packet))
 		}
-		out = []byte{byte(CommandSendRawPacket), c.Priority}
+		out = make([]byte, 0, 2+len(c.Packet))
+		out = append(out, byte(CommandSendRawPacket), c.Priority)
 		out = append(out, c.Packet...)
 	case GetChannel:
 		out = []byte{byte(CommandGetChannel), c.Index}
@@ -198,15 +202,19 @@ func MarshalCommand(command Command) ([]byte, error) {
 			return nil, fmt.Errorf("%w: channel-data path descriptor 0x%02x has %d bytes",
 				ErrMalformedCommand, c.PathLen, len(c.Path))
 		}
-		out = []byte{byte(CommandSendChannelData), c.Channel, c.PathLen}
-		out = append(out, c.Path...)
-		out = binary.LittleEndian.AppendUint16(out, c.DataType)
-		out = append(out, c.Data...)
+		buf := make([]byte, 0, 5+len(c.Path)+len(c.Data))
+		buf = append(buf, byte(CommandSendChannelData), c.Channel, c.PathLen)
+		buf = append(buf, c.Path...)
+		buf = binary.LittleEndian.AppendUint16(buf, c.DataType)
+		buf = append(buf, c.Data...)
+		out = buf
 	case SetAutoAddConfig:
-		out = []byte{byte(CommandSetAutoAddConfig), c.Flags}
+		buf := make([]byte, 0, 3)
+		buf = append(buf, byte(CommandSetAutoAddConfig), c.Flags)
 		if c.HasMaxHops || c.MaxHops != 0 {
-			out = append(out, min(c.MaxHops, 64))
+			buf = append(buf, min(c.MaxHops, 64))
 		}
+		out = buf
 	case SetPathHashMode:
 		out = []byte{byte(CommandSetPathHashMode), 0, c.Mode}
 	case SetFloodScope:
@@ -216,9 +224,10 @@ func MarshalCommand(command Command) ([]byte, error) {
 		case c.Null:
 			out = []byte{byte(CommandSetFloodScopeKey), 0}
 		default:
-			out = make([]byte, 2, 18)
-			out[0] = byte(CommandSetFloodScopeKey)
-			out = append(out, c.Key[:]...)
+			buf := make([]byte, 2, 18)
+			buf[0] = byte(CommandSetFloodScopeKey)
+			buf = append(buf, c.Key[:]...)
+			out = buf
 		}
 	case SetDefaultFloodScope:
 		if c.Clear {

@@ -30,7 +30,7 @@ func (c SimpleCommand) Code() CommandCode { return c.Kind }
 func (SimpleCommand) isCommand()          {}
 
 // UnknownCommand preserves an unrecognised code so a host can answer with
-// ErrorUnsupportedCommand without parsing the body itself.
+// ErrUnsupportedCommand without parsing the body itself.
 type UnknownCommand struct {
 	Kind CommandCode
 	Body []byte
@@ -151,6 +151,7 @@ type Contact struct {
 // omit location and/or the application-supplied last-modified time.
 type AddUpdateContact struct {
 	Contact
+
 	HasLocation     bool
 	HasLastModified bool
 }
@@ -462,6 +463,8 @@ func (SetDefaultFloodScope) Code() CommandCode { return CommandSetDefaultFloodSc
 func (SetDefaultFloodScope) isCommand()        {}
 
 // DecodeCommand parses one payload including its leading command code.
+//
+//nolint:cyclop,funlen,gocognit,gocyclo,maintidx // Flat wire-registry cases are independent.
 func DecodeCommand(payload []byte) (Command, error) {
 	if len(payload) == 0 {
 		return nil, fmt.Errorf("%w: empty payload", ErrMalformedCommand)
