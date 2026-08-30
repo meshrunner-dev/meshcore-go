@@ -392,6 +392,65 @@ type TuningParams struct {
 	AirtimeFactorMilli uint32
 }
 
+// PrivateKey is the reference firmware's expanded 64-byte identity key.
+type PrivateKey struct {
+	Key [64]byte
+}
+
+func (r PrivateKey) MarshalBinary() ([]byte, error) {
+	return append([]byte{byte(ResponsePrivateKey)}, r.Key[:]...), nil
+}
+
+// SignStart reports the maximum aggregate signing input accepted after a
+// successful CommandSignStart.
+type SignStart struct {
+	Reserved uint8
+	MaxBytes uint32
+}
+
+func (r SignStart) MarshalBinary() ([]byte, error) {
+	out := []byte{byte(ResponseSignStart), r.Reserved}
+	return binary.LittleEndian.AppendUint32(out, r.MaxBytes), nil
+}
+
+// Signature carries one Ed25519 signature.
+type Signature struct {
+	Value [64]byte
+}
+
+func (r Signature) MarshalBinary() ([]byte, error) {
+	return append([]byte{byte(ResponseSignature)}, r.Value[:]...), nil
+}
+
+// CustomVars is the comma-separated name:value sensor setting list exposed by
+// the reference companion.
+type CustomVars struct {
+	Value string
+}
+
+func (r CustomVars) MarshalBinary() ([]byte, error) {
+	return append([]byte{byte(ResponseCustomVars)}, r.Value...), nil
+}
+
+// AdvertPath reports a recently witnessed advert route.
+type AdvertPath struct {
+	ReceivedUnix uint32
+	PathLen      uint8
+	Path         []byte
+}
+
+func (r AdvertPath) MarshalBinary() ([]byte, error) {
+	pathBytes, err := companionPathBytes(r.PathLen)
+	if err != nil || pathBytes != len(r.Path) {
+		return nil, fmt.Errorf("%w: advert path descriptor 0x%02x has %d bytes",
+			ErrInvalidResponse, r.PathLen, len(r.Path))
+	}
+	out := []byte{byte(ResponseAdvertPath)}
+	out = binary.LittleEndian.AppendUint32(out, r.ReceivedUnix)
+	out = append(out, r.PathLen)
+	return append(out, r.Path...), nil
+}
+
 func (r TuningParams) MarshalBinary() ([]byte, error) {
 	out := []byte{byte(ResponseTuningParams)}
 	out = binary.LittleEndian.AppendUint32(out, r.RXDelayMilli)

@@ -59,6 +59,21 @@ func TestTypedCommandsRoundTrip(t *testing.T) {
 		SetOtherParams{ManualContacts: true, TelemetryMode: 0x16, AdvertLocPolicy: 1,
 			MultiACKs: 1, HasTelemetry: true, HasAdvertLoc: true, HasMultiACKs: true},
 		GetStats{Type: StatsRadio}, GetChannel{Index: 2},
+		ImportPrivateKey{PrivateKey: [64]byte{0: 1, 63: 2}},
+		SendRawData{Path: []byte{1, 2}, Data: []byte{3, 4, 5, 6}},
+		SendLogin{PublicKey: [32]byte{1}, Password: "secret"},
+		ContactRequest{Kind: CommandSendStatusRequest, PublicKey: [32]byte{2}},
+		ContactRequest{Kind: CommandHasConnection, PublicKey: [32]byte{3}},
+		ContactRequest{Kind: CommandLogout, PublicKey: [32]byte{4}},
+		SendTelemetryRequest{Self: true, Reserved: [3]byte{1, 2, 3}},
+		SendTelemetryRequest{PublicKey: [32]byte{5}},
+		ContactDataRequest{Kind: CommandSendBinaryRequest, PublicKey: [32]byte{6}, Data: []byte{7}},
+		ContactDataRequest{Kind: CommandSendAnonymousRequest, PublicKey: [32]byte{8}, Data: []byte{9}},
+		SendPathDiscovery{PublicKey: [32]byte{10}}, SignData{Data: []byte("fragment")},
+		SendTracePath{Tag: 1, Auth: 2, Flags: 1, Path: []byte{3, 4}},
+		SetCustomVar{Name: "gps", Value: "1"}, GetAdvertPath{PublicKey: [32]byte{11}},
+		FactoryReset{}, SendControlData{Data: []byte{0x80, 1}},
+		SendRawPacket{Priority: 2, Packet: []byte{3, 4}},
 		SetChannel{Index: 1, Name: "ops", Secret: [16]byte{1, 2, 3}},
 		SendChannelData{Channel: 1, PathLen: 0xff, DataType: 42, Data: []byte{7, 8}},
 		SendChannelData{Channel: 1, PathLen: 0x02, Path: []byte{4, 5}, DataType: 43},
@@ -81,6 +96,24 @@ func TestTypedCommandsRoundTrip(t *testing.T) {
 		if decoded.Code() != command.Code() {
 			t.Errorf("%T code = %d after round trip, want %d", command, decoded.Code(), command.Code())
 		}
+	}
+}
+
+func TestExtendedCommandsGolden(t *testing.T) {
+	trace, err := MarshalCommand(SendTracePath{
+		Tag: 0x11223344, Auth: 0x55667788, Flags: 1, Path: []byte{0xaa, 0xbb, 0xcc, 0xdd},
+	})
+	wantTrace := []byte{36, 0x44, 0x33, 0x22, 0x11, 0x88, 0x77, 0x66, 0x55, 1,
+		0xaa, 0xbb, 0xcc, 0xdd}
+	if err != nil || !bytes.Equal(trace, wantTrace) {
+		t.Fatalf("trace command = % X, %v", trace, err)
+	}
+	telemetry, err := MarshalCommand(SendTelemetryRequest{
+		Reserved: [3]byte{1, 2, 3}, PublicKey: [32]byte{0: 0xa1, 31: 0xaf},
+	})
+	if err != nil || len(telemetry) != 36 || !bytes.Equal(telemetry[:5], []byte{39, 1, 2, 3, 0xa1}) ||
+		telemetry[35] != 0xaf {
+		t.Fatalf("telemetry command = % X, %v", telemetry, err)
 	}
 }
 
@@ -127,6 +160,28 @@ func TestPreferenceAndStatsResponsesGolden(t *testing.T) {
 				t.Fatalf("response = % X, want % X", got, test.want)
 			}
 		})
+	}
+}
+
+func TestIdentityAndUtilityResponsesGolden(t *testing.T) {
+	key := [64]byte{0: 1, 63: 2}
+	signature := [64]byte{0: 3, 63: 4}
+	tests := []struct {
+		response Response
+		want     []byte
+	}{
+		{PrivateKey{Key: key}, append([]byte{14}, key[:]...)},
+		{SignStart{MaxBytes: 8192}, []byte{19, 0, 0, 0x20, 0, 0}},
+		{Signature{Value: signature}, append([]byte{20}, signature[:]...)},
+		{CustomVars{Value: "gps:1,temp:c"}, []byte("\x15gps:1,temp:c")},
+		{AdvertPath{ReceivedUnix: 0x11223344, PathLen: 0x41, Path: []byte{7, 8}},
+			[]byte{22, 0x44, 0x33, 0x22, 0x11, 0x41, 7, 8}},
+	}
+	for _, test := range tests {
+		got, err := MarshalResponse(test.response)
+		if err != nil || !bytes.Equal(got, test.want) {
+			t.Errorf("%T = % X, %v; want % X", test.response, got, err, test.want)
+		}
 	}
 }
 

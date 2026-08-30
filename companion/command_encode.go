@@ -112,6 +112,77 @@ func MarshalCommand(command Command) ([]byte, error) {
 		}
 	case GetStats:
 		out = []byte{byte(CommandGetStats), byte(c.Type)}
+	case ImportPrivateKey:
+		out = append([]byte{byte(CommandImportPrivateKey)}, c.PrivateKey[:]...)
+	case SendRawData:
+		if len(c.Path) > 127 || len(c.Data) < 4 {
+			return nil, fmt.Errorf("%w: raw data has path %d and body %d", ErrMalformedCommand,
+				len(c.Path), len(c.Data))
+		}
+		out = []byte{byte(CommandSendRawData), byte(len(c.Path))}
+		out = append(out, c.Path...)
+		out = append(out, c.Data...)
+	case SendLogin:
+		out = append([]byte{byte(CommandSendLogin)}, c.PublicKey[:]...)
+		out = append(out, c.Password...)
+	case ContactRequest:
+		switch c.Kind {
+		case CommandSendStatusRequest, CommandHasConnection, CommandLogout:
+		default:
+			return nil, fmt.Errorf("%w: contact request command %d", ErrUnsupportedVariant, c.Kind)
+		}
+		out = append([]byte{byte(c.Kind)}, c.PublicKey[:]...)
+	case SendTelemetryRequest:
+		out = append([]byte{byte(CommandSendTelemetryRequest)}, c.Reserved[:]...)
+		if !c.Self {
+			out = append(out, c.PublicKey[:]...)
+		}
+	case ContactDataRequest:
+		if c.Kind != CommandSendBinaryRequest && c.Kind != CommandSendAnonymousRequest || len(c.Data) == 0 {
+			return nil, fmt.Errorf("%w: contact data command %d has %d bytes", ErrMalformedCommand,
+				c.Kind, len(c.Data))
+		}
+		out = append([]byte{byte(c.Kind)}, c.PublicKey[:]...)
+		out = append(out, c.Data...)
+	case SendPathDiscovery:
+		out = append([]byte{byte(CommandSendPathDiscovery), 0}, c.PublicKey[:]...)
+	case SignData:
+		if len(c.Data) == 0 {
+			return nil, fmt.Errorf("%w: empty signing fragment", ErrMalformedCommand)
+		}
+		out = append([]byte{byte(CommandSignData)}, c.Data...)
+	case SendTracePath:
+		if err := validTracePath(c.Flags, c.Path); err != nil {
+			return nil, err
+		}
+		out = []byte{byte(CommandSendTracePath)}
+		out = binary.LittleEndian.AppendUint32(out, c.Tag)
+		out = binary.LittleEndian.AppendUint32(out, c.Auth)
+		out = append(out, c.Flags)
+		out = append(out, c.Path...)
+	case SetCustomVar:
+		if c.Name == "" || len(c.Name)+len(c.Value) < 2 {
+			return nil, fmt.Errorf("%w: custom variable needs name and value", ErrMalformedCommand)
+		}
+		out = append([]byte{byte(CommandSetCustomVar)}, c.Name...)
+		out = append(out, ':')
+		out = append(out, c.Value...)
+	case GetAdvertPath:
+		out = []byte{byte(CommandGetAdvertPath), c.Reserved}
+		out = append(out, c.PublicKey[:]...)
+	case FactoryReset:
+		out = []byte{byte(CommandFactoryReset), 'r', 'e', 's', 'e', 't'}
+	case SendControlData:
+		if len(c.Data) == 0 || c.Data[0]&0x80 == 0 {
+			return nil, fmt.Errorf("%w: control payload has no marker", ErrMalformedCommand)
+		}
+		out = append([]byte{byte(CommandSendControlData)}, c.Data...)
+	case SendRawPacket:
+		if len(c.Packet) < 2 {
+			return nil, fmt.Errorf("%w: raw packet has %d bytes", ErrMalformedCommand, len(c.Packet))
+		}
+		out = []byte{byte(CommandSendRawPacket), c.Priority}
+		out = append(out, c.Packet...)
 	case GetChannel:
 		out = []byte{byte(CommandGetChannel), c.Index}
 	case SetChannel:

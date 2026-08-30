@@ -251,6 +251,136 @@ type GetStats struct {
 func (GetStats) Code() CommandCode { return CommandGetStats }
 func (GetStats) isCommand()        {}
 
+// ImportPrivateKey replaces the companion identity with the firmware's
+// expanded 64-byte private-key representation.
+type ImportPrivateKey struct {
+	PrivateKey [64]byte
+}
+
+func (ImportPrivateKey) Code() CommandCode { return CommandImportPrivateKey }
+func (ImportPrivateKey) isCommand()        {}
+
+// SendRawData originates an opaque direct payload over a one-byte-hash path.
+// The legacy command cannot represent a flood.
+type SendRawData struct {
+	Path []byte
+	Data []byte
+}
+
+func (SendRawData) Code() CommandCode { return CommandSendRawData }
+func (SendRawData) isCommand()        {}
+
+// SendLogin asks a known contact to establish an authenticated session.
+type SendLogin struct {
+	PublicKey [32]byte
+	Password  string
+}
+
+func (SendLogin) Code() CommandCode { return CommandSendLogin }
+func (SendLogin) isCommand()        {}
+
+// ContactRequest selects a contact for one of the bodyless remote operations.
+type ContactRequest struct {
+	Kind      CommandCode
+	PublicKey [32]byte
+}
+
+func (c ContactRequest) Code() CommandCode { return c.Kind }
+func (ContactRequest) isCommand()          {}
+
+// SendTelemetryRequest selects self telemetry when Self is true, otherwise a
+// known contact. Reserved is retained exactly as carried by the legacy wire.
+type SendTelemetryRequest struct {
+	Reserved  [3]byte
+	Self      bool
+	PublicKey [32]byte
+}
+
+func (SendTelemetryRequest) Code() CommandCode { return CommandSendTelemetryRequest }
+func (SendTelemetryRequest) isCommand()        {}
+
+// ContactDataRequest carries an opaque request to a known or anonymous peer.
+type ContactDataRequest struct {
+	Kind      CommandCode
+	PublicKey [32]byte
+	Data      []byte
+}
+
+func (c ContactDataRequest) Code() CommandCode { return c.Kind }
+func (ContactDataRequest) isCommand()          {}
+
+// SendPathDiscovery requests a flooded base-telemetry reply from a contact.
+type SendPathDiscovery struct {
+	PublicKey [32]byte
+}
+
+func (SendPathDiscovery) Code() CommandCode { return CommandSendPathDiscovery }
+func (SendPathDiscovery) isCommand()        {}
+
+// SignData appends one fragment to the active signing operation.
+type SignData struct {
+	Data []byte
+}
+
+func (SignData) Code() CommandCode { return CommandSignData }
+func (SignData) isCommand()        {}
+
+// SendTracePath originates one trace over the path whose hash width is encoded
+// by the low two bits of Flags.
+type SendTracePath struct {
+	Tag   uint32
+	Auth  uint32
+	Flags uint8
+	Path  []byte
+}
+
+func (SendTracePath) Code() CommandCode { return CommandSendTracePath }
+func (SendTracePath) isCommand()        {}
+
+// SetCustomVar changes one reference sensor setting.
+type SetCustomVar struct {
+	Name  string
+	Value string
+}
+
+func (SetCustomVar) Code() CommandCode { return CommandSetCustomVar }
+func (SetCustomVar) isCommand()        {}
+
+// GetAdvertPath looks up the most recently witnessed advert path for a peer.
+type GetAdvertPath struct {
+	Reserved  uint8
+	PublicKey [32]byte
+}
+
+func (GetAdvertPath) Code() CommandCode { return CommandGetAdvertPath }
+func (GetAdvertPath) isCommand()        {}
+
+// FactoryReset carries the fixed confirmation token required by the
+// reference firmware.
+type FactoryReset struct{}
+
+func (FactoryReset) Code() CommandCode { return CommandFactoryReset }
+func (FactoryReset) isCommand()        {}
+
+// SendControlData sends one zero-hop control payload. Its first byte must have
+// the control marker bit set.
+type SendControlData struct {
+	Data []byte
+}
+
+func (SendControlData) Code() CommandCode { return CommandSendControlData }
+func (SendControlData) isCommand()        {}
+
+// SendRawPacket injects a complete MeshCore packet at the requested dispatcher
+// priority.
+type SendRawPacket struct {
+	Priority uint8
+	Packet   []byte
+}
+
+func (SendRawPacket) Code() CommandCode { return CommandSendRawPacket }
+func (SendRawPacket) isCommand()        {}
+
 // GetChannel selects one of the reference's channel slots.
 type GetChannel struct {
 	Index uint8
@@ -463,6 +593,119 @@ func DecodeCommand(payload []byte) (Command, error) {
 			return nil, err
 		}
 		return GetStats{Type: StatsType(payload[1])}, nil
+	case CommandImportPrivateKey:
+		if err := need(code, payload, 65); err != nil {
+			return nil, err
+		}
+		cmd := ImportPrivateKey{}
+		copy(cmd.PrivateKey[:], payload[1:65])
+		return cmd, nil
+	case CommandSendRawData:
+		if err := need(code, payload, 6); err != nil {
+			return nil, err
+		}
+		pathLen := int(int8(payload[1]))
+		if pathLen < 0 || 2+pathLen+4 > len(payload) {
+			return nil, fmt.Errorf("%w: command %d cannot flood or has a short body", ErrUnsupportedVariant, code)
+		}
+		return SendRawData{Path: append([]byte(nil), payload[2:2+pathLen]...),
+			Data: append([]byte(nil), payload[2+pathLen:]...)}, nil
+	case CommandSendLogin:
+		if err := need(code, payload, 33); err != nil {
+			return nil, err
+		}
+		cmd := SendLogin{Password: cString(payload[33:])}
+		copy(cmd.PublicKey[:], payload[1:33])
+		return cmd, nil
+	case CommandSendStatusRequest, CommandHasConnection, CommandLogout:
+		if err := need(code, payload, 33); err != nil {
+			return nil, err
+		}
+		cmd := ContactRequest{Kind: code}
+		copy(cmd.PublicKey[:], payload[1:33])
+		return cmd, nil
+	case CommandSendTelemetryRequest:
+		if err := need(code, payload, 4); err != nil {
+			return nil, err
+		}
+		cmd := SendTelemetryRequest{Self: len(payload) == 4}
+		copy(cmd.Reserved[:], payload[1:4])
+		if !cmd.Self {
+			if err := need(code, payload, 36); err != nil {
+				return nil, err
+			}
+			copy(cmd.PublicKey[:], payload[4:36])
+		}
+		return cmd, nil
+	case CommandSendBinaryRequest, CommandSendAnonymousRequest:
+		if err := need(code, payload, 34); err != nil {
+			return nil, err
+		}
+		cmd := ContactDataRequest{Kind: code, Data: append([]byte(nil), payload[33:]...)}
+		copy(cmd.PublicKey[:], payload[1:33])
+		return cmd, nil
+	case CommandSendPathDiscovery:
+		if err := need(code, payload, 34); err != nil {
+			return nil, err
+		}
+		if payload[1] != 0 {
+			return nil, fmt.Errorf("%w: command %d subcommand %d", ErrUnsupportedVariant, code, payload[1])
+		}
+		cmd := SendPathDiscovery{}
+		copy(cmd.PublicKey[:], payload[2:34])
+		return cmd, nil
+	case CommandSignData:
+		if err := need(code, payload, 2); err != nil {
+			return nil, err
+		}
+		return SignData{Data: append([]byte(nil), payload[1:]...)}, nil
+	case CommandSendTracePath:
+		if err := need(code, payload, 11); err != nil {
+			return nil, err
+		}
+		cmd := SendTracePath{Tag: binary.LittleEndian.Uint32(payload[1:5]),
+			Auth: binary.LittleEndian.Uint32(payload[5:9]), Flags: payload[9],
+			Path: append([]byte(nil), payload[10:]...)}
+		if err := validTracePath(cmd.Flags, cmd.Path); err != nil {
+			return nil, err
+		}
+		return cmd, nil
+	case CommandSetCustomVar:
+		if err := need(code, payload, 4); err != nil {
+			return nil, err
+		}
+		body := cString(payload[1:])
+		for i := range body {
+			if body[i] == ':' {
+				return SetCustomVar{Name: body[:i], Value: body[i+1:]}, nil
+			}
+		}
+		return nil, fmt.Errorf("%w: command %d has no name separator", ErrMalformedCommand, code)
+	case CommandGetAdvertPath:
+		if err := need(code, payload, 34); err != nil {
+			return nil, err
+		}
+		cmd := GetAdvertPath{Reserved: payload[1]}
+		copy(cmd.PublicKey[:], payload[2:34])
+		return cmd, nil
+	case CommandFactoryReset:
+		if len(payload) < 6 || string(payload[1:6]) != "reset" {
+			return nil, fmt.Errorf("%w: command %d lacks confirmation token", ErrMalformedCommand, code)
+		}
+		return FactoryReset{}, nil
+	case CommandSendControlData:
+		if err := need(code, payload, 2); err != nil {
+			return nil, err
+		}
+		if payload[1]&0x80 == 0 {
+			return nil, fmt.Errorf("%w: command %d lacks control marker", ErrMalformedCommand, code)
+		}
+		return SendControlData{Data: append([]byte(nil), payload[1:]...)}, nil
+	case CommandSendRawPacket:
+		if err := need(code, payload, 4); err != nil {
+			return nil, err
+		}
+		return SendRawPacket{Priority: payload[1], Packet: append([]byte(nil), payload[2:]...)}, nil
 	case CommandGetChannel:
 		if err := need(code, payload, 2); err != nil {
 			return nil, err
@@ -537,13 +780,22 @@ func DecodeCommand(payload []byte) (Command, error) {
 		cmd := SetDefaultFloodScope{Name: cString(payload[1:32])}
 		copy(cmd.Key[:], payload[32:48])
 		return cmd, nil
-	case CommandGetDeviceTime, CommandSyncNextMessage,
+	case CommandGetDeviceTime, CommandSyncNextMessage, CommandReboot,
 		CommandGetBatteryAndStorage, CommandGetTuningParams, CommandGetAutoAddConfig,
-		CommandGetAllowedRepeatFreq, CommandGetDefaultFloodScope:
+		CommandGetAllowedRepeatFreq, CommandGetDefaultFloodScope, CommandExportPrivateKey,
+		CommandSignStart, CommandSignFinish, CommandGetCustomVars:
 		return SimpleCommand{Kind: code}, nil
 	default:
 		return UnknownCommand{Kind: code, Body: append([]byte(nil), payload[1:]...)}, nil
 	}
+}
+
+func validTracePath(flags uint8, path []byte) error {
+	width := 1 << (flags & 0x03)
+	if len(path) == 0 || len(path)%width != 0 || len(path)/width > 64 {
+		return fmt.Errorf("%w: trace path has %d bytes at width %d", ErrMalformedCommand, len(path), width)
+	}
+	return nil
 }
 
 func decodeContactCommand(code CommandCode, payload []byte) (Command, error) {
