@@ -107,6 +107,20 @@ func TestLoginReply(t *testing.T) {
 	}
 }
 
+func TestCompanionRequestBodies(t *testing.T) {
+	keepAlive := FrameKeepAliveRequest(0x11223344)
+	if !bytes.Equal(keepAlive, []byte{ReqKeepAlive, 0x44, 0x33, 0x22, 0x11}) {
+		t.Fatalf("keep alive = % X", keepAlive)
+	}
+	telemetry, err := FrameTelemetryRequest(0xfe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(telemetry) != 9 || !bytes.Equal(telemetry[:5], []byte{ReqGetTelemetry, 0xfe, 0, 0, 0}) {
+		t.Fatalf("telemetry request = % X", telemetry)
+	}
+}
+
 func TestRepeaterStatsRoundTrip(t *testing.T) {
 	s := RepeaterStats{
 		BattMilliVolts: 3700, TxQueueLen: 2, NoiseFloor: -119, LastRSSI: -92,

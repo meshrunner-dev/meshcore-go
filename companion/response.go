@@ -241,6 +241,29 @@ func (r ExportedContact) MarshalBinary() ([]byte, error) {
 	return append([]byte{byte(ResponseExportContact)}, r.Packet...), nil
 }
 
+// ContactMessage is the pre-v3 mailbox format for a direct message. The
+// four-byte SignedPrefix is present only for signed-plain text.
+type ContactMessage struct {
+	SenderPrefix [6]byte
+	PathLen      uint8
+	TextType     uint8
+	UnixSeconds  uint32
+	SignedPrefix []byte
+	Text         string
+}
+
+func (r ContactMessage) MarshalBinary() ([]byte, error) {
+	if len(r.SignedPrefix) != 0 && (r.TextType != meshcore.TxtTypeSignedPlain || len(r.SignedPrefix) != 4) {
+		return nil, fmt.Errorf("%w: signed message prefix has %d bytes", ErrInvalidResponse, len(r.SignedPrefix))
+	}
+	out := []byte{byte(ResponseContactMessage)}
+	out = append(out, r.SenderPrefix[:]...)
+	out = append(out, r.PathLen, r.TextType)
+	out = binary.LittleEndian.AppendUint32(out, r.UnixSeconds)
+	out = append(out, r.SignedPrefix...)
+	return append(out, r.Text...), nil
+}
+
 // ContactMessageV3 is the current mailbox format for a direct message. The
 // four-byte SignedPrefix is present only for signed-plain text.
 type ContactMessageV3 struct {
@@ -262,6 +285,21 @@ func (r ContactMessageV3) MarshalBinary() ([]byte, error) {
 	out = append(out, r.PathLen, r.TextType)
 	out = binary.LittleEndian.AppendUint32(out, r.UnixSeconds)
 	out = append(out, r.SignedPrefix...)
+	return append(out, r.Text...), nil
+}
+
+// ChannelMessage is the pre-v3 mailbox format for group text.
+type ChannelMessage struct {
+	Channel     uint8
+	PathLen     uint8
+	TextType    uint8
+	UnixSeconds uint32
+	Text        string
+}
+
+func (r ChannelMessage) MarshalBinary() ([]byte, error) {
+	out := []byte{byte(ResponseChannelMessage), r.Channel, r.PathLen, r.TextType}
+	out = binary.LittleEndian.AppendUint32(out, r.UnixSeconds)
 	return append(out, r.Text...), nil
 }
 

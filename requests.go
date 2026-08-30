@@ -195,6 +195,24 @@ type LoginReply struct {
 // loginReplyLen is the reference's reply, field for field.
 const loginReplyLen = 13
 
+// FrameKeepAliveRequest builds the authenticated keep-alive body. The room
+// synchronisation cursor is present for every contact; non-room peers simply
+// receive zero, matching the reference companion.
+func FrameKeepAliveRequest(syncSince uint32) []byte {
+	out := []byte{ReqKeepAlive}
+	return binary.LittleEndian.AppendUint32(out, syncSince)
+}
+
+// FrameTelemetryRequest builds the reference's telemetry request body and
+// fills its four-byte uniqueness tail from the system CSPRNG.
+func FrameTelemetryRequest(inversePermissions uint8) ([]byte, error) {
+	out := []byte{ReqGetTelemetry, inversePermissions, 0, 0, 0, 0, 0, 0, 0}
+	if _, err := rand.Read(out[5:9]); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // FrameLoginReply builds it, filling the uniqueness blob.
 func FrameLoginReply(r LoginReply) ([]byte, error) {
 	out := make([]byte, loginReplyLen)

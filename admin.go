@@ -65,6 +65,24 @@ func UnframeAdmin(plain []byte) (uint32, []byte, error) {
 // empty). The packet floods by default; set the route to direct for a
 // zero-hop login to a neighbour.
 func BuildLoginReq(id *LocalIdentity, repeaterPub []byte, timestamp uint32, password string) (*Packet, []byte, error) {
+	return buildLoginReq(id, repeaterPub, timestamp, []byte(password))
+}
+
+// BuildRoomLoginReq builds the room variant of a companion login. Rooms put
+// the client's last signed-message timestamp ahead of the password so they can
+// resume synchronisation without replaying the entire history.
+func BuildRoomLoginReq(id *LocalIdentity, roomPub []byte, timestamp, syncSince uint32,
+	password string,
+) (*Packet, []byte, error) {
+	body := make([]byte, 0, 4+len(password))
+	body = binary.LittleEndian.AppendUint32(body, syncSince)
+	body = append(body, password...)
+	return buildLoginReq(id, roomPub, timestamp, body)
+}
+
+func buildLoginReq(id *LocalIdentity, repeaterPub []byte, timestamp uint32,
+	body []byte,
+) (*Packet, []byte, error) {
 	if len(repeaterPub) != PubKeySize {
 		return nil, nil, ErrBadKeyLength
 	}
@@ -73,7 +91,7 @@ func BuildLoginReq(id *LocalIdentity, repeaterPub []byte, timestamp uint32, pass
 		return nil, nil, err
 	}
 	pkt, err := BuildAnonDatagram(repeaterPub[:PathHashSize], id.PubKey[:], secret,
-		FrameAdmin(timestamp, []byte(password)))
+		FrameAdmin(timestamp, body))
 	if err != nil {
 		return nil, nil, err
 	}

@@ -5,6 +5,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"testing"
+
+	meshcore "meshrunner.dev/pkg/meshcore"
 )
 
 func TestDecodeStartupCommands(t *testing.T) {
@@ -241,6 +243,27 @@ func TestDecodeContactAcceptsReferenceOptionalTails(t *testing.T) {
 }
 
 func TestMailboxResponsesGolden(t *testing.T) {
+	legacyDirect, err := MarshalResponse(ContactMessage{
+		SenderPrefix: [6]byte{1, 2, 3, 4, 5, 6}, PathLen: 2,
+		TextType: meshcore.TxtTypeSignedPlain, UnixSeconds: 0x11223344,
+		SignedPrefix: []byte{7, 8, 9, 10}, Text: "hello",
+	})
+	wantLegacyDirect := []byte{byte(ResponseContactMessage), 1, 2, 3, 4, 5, 6,
+		2, meshcore.TxtTypeSignedPlain, 0x44, 0x33, 0x22, 0x11, 7, 8, 9, 10,
+		'h', 'e', 'l', 'l', 'o'}
+	if err != nil || !bytes.Equal(legacyDirect, wantLegacyDirect) {
+		t.Fatalf("legacy direct mailbox = % X, %v", legacyDirect, err)
+	}
+	legacyGroup, err := MarshalResponse(ChannelMessage{
+		Channel: 3, PathLen: 2, TextType: meshcore.TxtTypePlain,
+		UnixSeconds: 0x11223344, Text: "ops",
+	})
+	wantLegacyGroup := []byte{byte(ResponseChannelMessage), 3, 2, 0,
+		0x44, 0x33, 0x22, 0x11, 'o', 'p', 's'}
+	if err != nil || !bytes.Equal(legacyGroup, wantLegacyGroup) {
+		t.Fatalf("legacy group mailbox = % X, %v", legacyGroup, err)
+	}
+
 	direct, err := MarshalResponse(ContactMessageV3{
 		SNRx4: -9, SenderPrefix: [6]byte{1, 2, 3, 4, 5, 6}, PathLen: 0xff,
 		TextType: 0, UnixSeconds: 0x11223344, Text: "hi",

@@ -95,6 +95,27 @@ func TestLoginRoundTrip(t *testing.T) {
 	}
 }
 
+func TestRoomLoginCarriesTheSyncCursorBeforeThePassword(t *testing.T) {
+	client, _ := NewLocalIdentity(rand.Reader)
+	room, _ := NewLocalIdentity(rand.Reader)
+	pkt, secret, err := BuildRoomLoginReq(client, room.PubKey[:], 0x11223344, 0x55667788, "guest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	anon, err := ParseAnonDatagram(pkt.Payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := anon.Open(secret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []byte{0x44, 0x33, 0x22, 0x11, 0x88, 0x77, 0x66, 0x55, 'g', 'u', 'e', 's', 't'}
+	if !bytes.Equal(plain[:len(want)], want) {
+		t.Fatalf("room login plaintext = % X, want % X", plain[:len(want)], want)
+	}
+}
+
 // A command REQ after login round-trips under the same secret.
 func TestRequestRoundTrip(t *testing.T) {
 	client, _ := NewLocalIdentity(rand.Reader)
