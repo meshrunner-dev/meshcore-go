@@ -170,6 +170,8 @@ func MarshalCommand(command Command) ([]byte, error) {
 	case GetAdvertPath:
 		out = []byte{byte(CommandGetAdvertPath), c.Reserved}
 		out = append(out, c.PublicKey[:]...)
+	case Reboot:
+		out = []byte{byte(CommandReboot), 'r', 'e', 'b', 'o', 'o', 't'}
 	case FactoryReset:
 		out = []byte{byte(CommandFactoryReset), 'r', 'e', 's', 'e', 't'}
 	case SendControlData:

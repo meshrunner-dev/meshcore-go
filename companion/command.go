@@ -355,6 +355,13 @@ type GetAdvertPath struct {
 func (GetAdvertPath) Code() CommandCode { return CommandGetAdvertPath }
 func (GetAdvertPath) isCommand()        {}
 
+// Reboot carries the fixed confirmation token required by the reference
+// firmware.
+type Reboot struct{}
+
+func (Reboot) Code() CommandCode { return CommandReboot }
+func (Reboot) isCommand()        {}
+
 // FactoryReset carries the fixed confirmation token required by the
 // reference firmware.
 type FactoryReset struct{}
@@ -688,6 +695,11 @@ func DecodeCommand(payload []byte) (Command, error) {
 		cmd := GetAdvertPath{Reserved: payload[1]}
 		copy(cmd.PublicKey[:], payload[2:34])
 		return cmd, nil
+	case CommandReboot:
+		if len(payload) < 7 || string(payload[1:7]) != "reboot" {
+			return nil, fmt.Errorf("%w: command %d lacks confirmation token", ErrMalformedCommand, code)
+		}
+		return Reboot{}, nil
 	case CommandFactoryReset:
 		if len(payload) < 6 || string(payload[1:6]) != "reset" {
 			return nil, fmt.Errorf("%w: command %d lacks confirmation token", ErrMalformedCommand, code)
@@ -780,7 +792,7 @@ func DecodeCommand(payload []byte) (Command, error) {
 		cmd := SetDefaultFloodScope{Name: cString(payload[1:32])}
 		copy(cmd.Key[:], payload[32:48])
 		return cmd, nil
-	case CommandGetDeviceTime, CommandSyncNextMessage, CommandReboot,
+	case CommandGetDeviceTime, CommandSyncNextMessage,
 		CommandGetBatteryAndStorage, CommandGetTuningParams, CommandGetAutoAddConfig,
 		CommandGetAllowedRepeatFreq, CommandGetDefaultFloodScope, CommandExportPrivateKey,
 		CommandSignStart, CommandSignFinish, CommandGetCustomVars:

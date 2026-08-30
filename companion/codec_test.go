@@ -72,7 +72,7 @@ func TestTypedCommandsRoundTrip(t *testing.T) {
 		SendPathDiscovery{PublicKey: [32]byte{10}}, SignData{Data: []byte("fragment")},
 		SendTracePath{Tag: 1, Auth: 2, Flags: 1, Path: []byte{3, 4}},
 		SetCustomVar{Name: "gps", Value: "1"}, GetAdvertPath{PublicKey: [32]byte{11}},
-		FactoryReset{}, SendControlData{Data: []byte{0x80, 1}},
+		Reboot{}, FactoryReset{}, SendControlData{Data: []byte{0x80, 1}},
 		SendRawPacket{Priority: 2, Packet: []byte{3, 4}},
 		SetChannel{Index: 1, Name: "ops", Secret: [16]byte{1, 2, 3}},
 		SendChannelData{Channel: 1, PathLen: 0xff, DataType: 42, Data: []byte{7, 8}},
@@ -100,6 +100,13 @@ func TestTypedCommandsRoundTrip(t *testing.T) {
 }
 
 func TestExtendedCommandsGolden(t *testing.T) {
+	reboot, err := MarshalCommand(Reboot{})
+	if err != nil || !bytes.Equal(reboot, []byte{19, 'r', 'e', 'b', 'o', 'o', 't'}) {
+		t.Fatalf("reboot command = % X, %v", reboot, err)
+	}
+	if _, err := DecodeCommand([]byte{19}); !errors.Is(err, ErrMalformedCommand) {
+		t.Fatalf("tokenless reboot error = %v, want malformed command", err)
+	}
 	trace, err := MarshalCommand(SendTracePath{
 		Tag: 0x11223344, Auth: 0x55667788, Flags: 1, Path: []byte{0xaa, 0xbb, 0xcc, 0xdd},
 	})
