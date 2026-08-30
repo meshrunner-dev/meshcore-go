@@ -209,6 +209,48 @@ type SetRadioTXPower struct {
 func (SetRadioTXPower) Code() CommandCode { return CommandSetRadioTXPower }
 func (SetRadioTXPower) isCommand()        {}
 
+// SetTuningParams changes the reference companion's two delay factors. Both
+// values are fixed-point thousandths on the application wire.
+type SetTuningParams struct {
+	RXDelayMilli       uint32
+	AirtimeFactorMilli uint32
+}
+
+func (SetTuningParams) Code() CommandCode { return CommandSetTuningParams }
+func (SetTuningParams) isCommand()        {}
+
+// SetDevicePIN changes the six-digit companion connection PIN. Zero disables
+// the PIN, matching the reference.
+type SetDevicePIN struct {
+	PIN uint32
+}
+
+func (SetDevicePIN) Code() CommandCode { return CommandSetDevicePIN }
+func (SetDevicePIN) isCommand()        {}
+
+// SetOtherParams is the reference's progressively extended preferences
+// command. Presence flags preserve the exact short variants.
+type SetOtherParams struct {
+	ManualContacts  bool
+	TelemetryMode   uint8
+	AdvertLocPolicy uint8
+	MultiACKs       uint8
+	HasTelemetry    bool
+	HasAdvertLoc    bool
+	HasMultiACKs    bool
+}
+
+func (SetOtherParams) Code() CommandCode { return CommandSetOtherParams }
+func (SetOtherParams) isCommand()        {}
+
+// GetStats selects one of the companion's three statistics layouts.
+type GetStats struct {
+	Type StatsType
+}
+
+func (GetStats) Code() CommandCode { return CommandGetStats }
+func (GetStats) isCommand()        {}
+
 // GetChannel selects one of the reference's channel slots.
 type GetChannel struct {
 	Index uint8
@@ -390,6 +432,37 @@ func DecodeCommand(payload []byte) (Command, error) {
 			return nil, err
 		}
 		return SetRadioTXPower{PowerDBm: int8(payload[1])}, nil
+	case CommandSetTuningParams:
+		if err := need(code, payload, 9); err != nil {
+			return nil, err
+		}
+		return SetTuningParams{RXDelayMilli: binary.LittleEndian.Uint32(payload[1:5]),
+			AirtimeFactorMilli: binary.LittleEndian.Uint32(payload[5:9])}, nil
+	case CommandSetDevicePIN:
+		if err := need(code, payload, 5); err != nil {
+			return nil, err
+		}
+		return SetDevicePIN{PIN: binary.LittleEndian.Uint32(payload[1:5])}, nil
+	case CommandSetOtherParams:
+		if err := need(code, payload, 2); err != nil {
+			return nil, err
+		}
+		cmd := SetOtherParams{ManualContacts: payload[1] != 0}
+		if len(payload) >= 3 {
+			cmd.TelemetryMode, cmd.HasTelemetry = payload[2], true
+		}
+		if len(payload) >= 4 {
+			cmd.AdvertLocPolicy, cmd.HasAdvertLoc = payload[3], true
+		}
+		if len(payload) >= 5 {
+			cmd.MultiACKs, cmd.HasMultiACKs = payload[4], true
+		}
+		return cmd, nil
+	case CommandGetStats:
+		if err := need(code, payload, 2); err != nil {
+			return nil, err
+		}
+		return GetStats{Type: StatsType(payload[1])}, nil
 	case CommandGetChannel:
 		if err := need(code, payload, 2); err != nil {
 			return nil, err

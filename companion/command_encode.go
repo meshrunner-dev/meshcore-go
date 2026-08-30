@@ -92,6 +92,26 @@ func MarshalCommand(command Command) ([]byte, error) {
 		}
 	case SetRadioTXPower:
 		out = []byte{byte(CommandSetRadioTXPower), byte(c.PowerDBm)}
+	case SetTuningParams:
+		out = []byte{byte(CommandSetTuningParams)}
+		out = binary.LittleEndian.AppendUint32(out, c.RXDelayMilli)
+		out = binary.LittleEndian.AppendUint32(out, c.AirtimeFactorMilli)
+	case SetDevicePIN:
+		out = []byte{byte(CommandSetDevicePIN)}
+		out = binary.LittleEndian.AppendUint32(out, c.PIN)
+	case SetOtherParams:
+		out = []byte{byte(CommandSetOtherParams), boolByte(c.ManualContacts)}
+		if c.HasTelemetry || c.HasAdvertLoc || c.HasMultiACKs {
+			out = append(out, c.TelemetryMode)
+		}
+		if c.HasAdvertLoc || c.HasMultiACKs {
+			out = append(out, c.AdvertLocPolicy)
+		}
+		if c.HasMultiACKs {
+			out = append(out, c.MultiACKs)
+		}
+	case GetStats:
+		out = []byte{byte(CommandGetStats), byte(c.Type)}
 	case GetChannel:
 		out = []byte{byte(CommandGetChannel), c.Index}
 	case SetChannel:
@@ -171,4 +191,11 @@ func companionPathBytes(pathLen uint8) (int, error) {
 		return 0, ErrMalformedCommand
 	}
 	return n, nil
+}
+
+func boolByte(value bool) byte {
+	if value {
+		return 1
+	}
+	return 0
 }

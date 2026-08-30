@@ -386,6 +386,69 @@ type DefaultFloodScope struct {
 	Key   [16]byte
 }
 
+// TuningParams reports the reference's fixed-point delay factors.
+type TuningParams struct {
+	RXDelayMilli       uint32
+	AirtimeFactorMilli uint32
+}
+
+func (r TuningParams) MarshalBinary() ([]byte, error) {
+	out := []byte{byte(ResponseTuningParams)}
+	out = binary.LittleEndian.AppendUint32(out, r.RXDelayMilli)
+	out = binary.LittleEndian.AppendUint32(out, r.AirtimeFactorMilli)
+	return out, nil
+}
+
+// CoreStats is STATS_TYPE_CORE.
+type CoreStats struct {
+	BatteryMillivolts uint16
+	UptimeSeconds     uint32
+	ErrorFlags        uint16
+	QueueLength       uint8
+}
+
+func (r CoreStats) MarshalBinary() ([]byte, error) {
+	out := []byte{byte(ResponseStats), byte(StatsCore)}
+	out = binary.LittleEndian.AppendUint16(out, r.BatteryMillivolts)
+	out = binary.LittleEndian.AppendUint32(out, r.UptimeSeconds)
+	out = binary.LittleEndian.AppendUint16(out, r.ErrorFlags)
+	return append(out, r.QueueLength), nil
+}
+
+// RadioStats is STATS_TYPE_RADIO.
+type RadioStats struct {
+	NoiseFloorDBm int16
+	LastRSSIDBm   int8
+	LastSNRx4     int8
+	TXAirSeconds  uint32
+	RXAirSeconds  uint32
+}
+
+func (r RadioStats) MarshalBinary() ([]byte, error) {
+	out := []byte{byte(ResponseStats), byte(StatsRadio)}
+	out = binary.LittleEndian.AppendUint16(out, uint16(r.NoiseFloorDBm))
+	out = append(out, byte(r.LastRSSIDBm), byte(r.LastSNRx4))
+	out = binary.LittleEndian.AppendUint32(out, r.TXAirSeconds)
+	return binary.LittleEndian.AppendUint32(out, r.RXAirSeconds), nil
+}
+
+// PacketStats is STATS_TYPE_PACKETS.
+type PacketStats struct {
+	Received, Sent                uint32
+	SentFlood, SentDirect         uint32
+	ReceivedFlood, ReceivedDirect uint32
+	ReceiveErrors                 uint32
+}
+
+func (r PacketStats) MarshalBinary() ([]byte, error) {
+	out := []byte{byte(ResponseStats), byte(StatsPackets)}
+	for _, value := range []uint32{r.Received, r.Sent, r.SentFlood, r.SentDirect,
+		r.ReceivedFlood, r.ReceivedDirect, r.ReceiveErrors} {
+		out = binary.LittleEndian.AppendUint32(out, value)
+	}
+	return out, nil
+}
+
 func (r DefaultFloodScope) MarshalBinary() ([]byte, error) {
 	if r.Clear || r.Name == "" {
 		return []byte{byte(ResponseDefaultFloodScope)}, nil

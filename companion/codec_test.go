@@ -53,7 +53,12 @@ func TestTypedCommandsRoundTrip(t *testing.T) {
 		SendChannelText{TextType: 0, Channel: 1, UnixSeconds: 1_800_000_001, Text: "ops"},
 		SendSelfAdvert{}, SendSelfAdvert{Flood: true},
 		SetRadioParams{FrequencyKHz: 869_525, BandwidthHz: 62_500, Spreading: 8, CodingRate: 5},
-		SetRadioTXPower{PowerDBm: -5}, GetChannel{Index: 2},
+		SetRadioTXPower{PowerDBm: -5},
+		SetTuningParams{RXDelayMilli: 2500, AirtimeFactorMilli: 1250},
+		SetDevicePIN{PIN: 123456},
+		SetOtherParams{ManualContacts: true, TelemetryMode: 0x16, AdvertLocPolicy: 1,
+			MultiACKs: 1, HasTelemetry: true, HasAdvertLoc: true, HasMultiACKs: true},
+		GetStats{Type: StatsRadio}, GetChannel{Index: 2},
 		SetChannel{Index: 1, Name: "ops", Secret: [16]byte{1, 2, 3}},
 		SendChannelData{Channel: 1, PathLen: 0xff, DataType: 42, Data: []byte{7, 8}},
 		SendChannelData{Channel: 1, PathLen: 0x02, Path: []byte{4, 5}, DataType: 43},
@@ -76,6 +81,52 @@ func TestTypedCommandsRoundTrip(t *testing.T) {
 		if decoded.Code() != command.Code() {
 			t.Errorf("%T code = %d after round trip, want %d", command, decoded.Code(), command.Code())
 		}
+	}
+}
+
+func TestPreferenceAndStatsResponsesGolden(t *testing.T) {
+	tests := []struct {
+		name     string
+		response Response
+		want     []byte
+	}{
+		{
+			name:     "tuning",
+			response: TuningParams{RXDelayMilli: 0x11223344, AirtimeFactorMilli: 0x55667788},
+			want:     []byte{23, 0x44, 0x33, 0x22, 0x11, 0x88, 0x77, 0x66, 0x55},
+		},
+		{
+			name: "core stats",
+			response: CoreStats{BatteryMillivolts: 3700, UptimeSeconds: 42,
+				ErrorFlags: 3, QueueLength: 2},
+			want: []byte{24, 0, 0x74, 0x0e, 42, 0, 0, 0, 3, 0, 2},
+		},
+		{
+			name: "radio stats",
+			response: RadioStats{NoiseFloorDBm: -110, LastRSSIDBm: -90, LastSNRx4: 17,
+				TXAirSeconds: 4, RXAirSeconds: 5},
+			want: []byte{24, 1, 0x92, 0xff, 0xa6, 17, 4, 0, 0, 0, 5, 0, 0, 0},
+		},
+		{
+			name: "packet stats",
+			response: PacketStats{Received: 1, Sent: 2, SentFlood: 3, SentDirect: 4,
+				ReceivedFlood: 5, ReceivedDirect: 6, ReceiveErrors: 7},
+			want: []byte{24, 2,
+				1, 0, 0, 0, 2, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0,
+				5, 0, 0, 0, 6, 0, 0, 0, 7, 0, 0, 0},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := MarshalResponse(test.response)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, test.want) {
+				t.Fatalf("response = % X, want % X", got, test.want)
+			}
+		})
 	}
 }
 
