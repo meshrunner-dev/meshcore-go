@@ -28,7 +28,7 @@ func TestDecodeStartupCommands(t *testing.T) {
 
 func TestDecodeRadioParamsGolden(t *testing.T) {
 	wire := []byte{byte(CommandSetRadioParams)}
-	wire = binary.LittleEndian.AppendUint32(wire, 869_525_000)
+	wire = binary.LittleEndian.AppendUint32(wire, 869_525)
 	wire = binary.LittleEndian.AppendUint32(wire, 62_500)
 	wire = append(wire, 8, 5, 1)
 	decoded, err := DecodeCommand(wire)
@@ -36,7 +36,7 @@ func TestDecodeRadioParamsGolden(t *testing.T) {
 		t.Fatalf("DecodeCommand: %v", err)
 	}
 	got, ok := decoded.(SetRadioParams)
-	if !ok || got.FrequencyHz != 869_525_000 || got.BandwidthHz != 62_500 || got.Spreading != 8 ||
+	if !ok || got.FrequencyKHz != 869_525 || got.BandwidthHz != 62_500 || got.Spreading != 8 ||
 		got.CodingRate != 5 || !got.Repeat {
 		t.Fatalf("SetRadioParams = %#v", decoded)
 	}
@@ -48,7 +48,7 @@ func TestTypedCommandsRoundTrip(t *testing.T) {
 		GetContacts{Since: 42, HasSince: true}, SetDeviceTime{UnixSeconds: 1_800_000_000},
 		SetAdvertName{Name: "Paris"},
 		SetAdvertLocation{LatitudeE6: 48_856_600, LongitudeE6: 2_352_200, Altitude: 35, HasAltitude: true},
-		SetRadioParams{FrequencyHz: 869_525_000, BandwidthHz: 62_500, Spreading: 8, CodingRate: 5},
+		SetRadioParams{FrequencyKHz: 869_525, BandwidthHz: 62_500, Spreading: 8, CodingRate: 5},
 		SetRadioTXPower{PowerDBm: -5}, GetChannel{Index: 2},
 		SetChannel{Index: 1, Name: "ops", Secret: [16]byte{1, 2, 3}},
 		SetAutoAddConfig{Flags: 0x0e, MaxHops: 4}, SetPathHashMode{Mode: 2},
@@ -115,7 +115,7 @@ func TestSelfInfoGoldenOffsets(t *testing.T) {
 		AdvertType: 1, TXPowerDBm: 14, MaxTXPowerDBm: 22, PublicKey: pub,
 		LatitudeE6: 48_856_600, LongitudeE6: 2_352_200,
 		MultiACKs: 2, AdvertLocPolicy: 1, TelemetryMode: 0x15, ManualContacts: true,
-		FrequencyHz: 869_525_000, BandwidthHz: 62_500, Spreading: 8, CodingRate: 5,
+		FrequencyKHz: 869_525, BandwidthHz: 62_500, Spreading: 8, CodingRate: 5,
 		Name: "Paris",
 	})
 	if err != nil {
@@ -123,7 +123,7 @@ func TestSelfInfoGoldenOffsets(t *testing.T) {
 	}
 	if len(got) != 63 || got[0] != byte(ResponseSelfInfo) || got[2] != 14 || got[3] != 22 ||
 		!bytes.Equal(got[4:36], pub[:]) || int32(binary.LittleEndian.Uint32(got[36:40])) != 48_856_600 ||
-		binary.LittleEndian.Uint32(got[48:52]) != 869_525_000 || string(got[58:]) != "Paris" {
+		binary.LittleEndian.Uint32(got[48:52]) != 869_525 || string(got[58:]) != "Paris" {
 		t.Fatalf("SelfInfo = % X", got)
 	}
 }

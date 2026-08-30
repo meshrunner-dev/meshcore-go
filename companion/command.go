@@ -101,11 +101,13 @@ func (SetAdvertLocation) isCommand()        {}
 // because it exists on the wire; a host remains responsible for refusing it
 // when its architecture does not grant stations a forwarding role.
 type SetRadioParams struct {
-	FrequencyHz uint32
-	BandwidthHz uint32
-	Spreading   uint8
-	CodingRate  uint8
-	Repeat      bool
+	// FrequencyKHz follows the reference's mixed-unit wire contract:
+	// carrier frequency is in kHz while bandwidth is in Hz.
+	FrequencyKHz uint32
+	BandwidthHz  uint32
+	Spreading    uint8
+	CodingRate   uint8
+	Repeat       bool
 }
 
 func (SetRadioParams) Code() CommandCode { return CommandSetRadioParams }
@@ -235,10 +237,10 @@ func DecodeCommand(payload []byte) (Command, error) {
 			return nil, err
 		}
 		cmd := SetRadioParams{
-			FrequencyHz: binary.LittleEndian.Uint32(payload[1:5]),
-			BandwidthHz: binary.LittleEndian.Uint32(payload[5:9]),
-			Spreading:   payload[9],
-			CodingRate:  payload[10],
+			FrequencyKHz: binary.LittleEndian.Uint32(payload[1:5]),
+			BandwidthHz:  binary.LittleEndian.Uint32(payload[5:9]),
+			Spreading:    payload[9],
+			CodingRate:   payload[10],
 		}
 		if len(payload) >= 12 {
 			cmd.Repeat = payload[11] != 0

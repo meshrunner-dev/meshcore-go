@@ -123,8 +123,8 @@ func (r DeviceInfo) MarshalBinary() ([]byte, error) {
 	return out, nil
 }
 
-// SelfInfo is returned by AppStart. FrequencyHz and BandwidthHz are already in
-// the integer wire unit used by the companion protocol.
+// SelfInfo is returned by AppStart. The reference protocol deliberately mixes
+// units: frequency is encoded in kHz and bandwidth in Hz.
 type SelfInfo struct {
 	AdvertType      uint8
 	TXPowerDBm      int8
@@ -136,7 +136,7 @@ type SelfInfo struct {
 	AdvertLocPolicy uint8
 	TelemetryMode   uint8
 	ManualContacts  bool
-	FrequencyHz     uint32
+	FrequencyKHz    uint32
 	BandwidthHz     uint32
 	Spreading       uint8
 	CodingRate      uint8
@@ -161,7 +161,7 @@ func (r SelfInfo) MarshalBinary() ([]byte, error) {
 	if r.ManualContacts {
 		out[47] = 1
 	}
-	binary.LittleEndian.PutUint32(out[48:52], r.FrequencyHz)
+	binary.LittleEndian.PutUint32(out[48:52], r.FrequencyKHz)
 	binary.LittleEndian.PutUint32(out[52:56], r.BandwidthHz)
 	out[56] = r.Spreading
 	out[57] = r.CodingRate

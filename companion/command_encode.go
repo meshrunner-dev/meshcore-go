@@ -45,7 +45,7 @@ func MarshalCommand(command Command) ([]byte, error) {
 		}
 	case SetRadioParams:
 		out = []byte{byte(CommandSetRadioParams)}
-		out = binary.LittleEndian.AppendUint32(out, c.FrequencyHz)
+		out = binary.LittleEndian.AppendUint32(out, c.FrequencyKHz)
 		out = binary.LittleEndian.AppendUint32(out, c.BandwidthHz)
 		out = append(out, c.Spreading, c.CodingRate, 0)
 		if c.Repeat {
