@@ -62,7 +62,8 @@ func (DeviceQuery) isCommand()        {}
 // GetContacts starts a contact-list iteration. Since is zero when the optional
 // filter was omitted.
 type GetContacts struct {
-	Since uint32
+	Since    uint32
+	HasSince bool
 }
 
 func (GetContacts) Code() CommandCode { return CommandGetContacts }
@@ -201,10 +202,11 @@ func DecodeCommand(payload []byte) (Command, error) {
 		return DeviceQuery{TargetVersion: payload[1]}, nil
 	case CommandGetContacts:
 		var since uint32
+		hasSince := len(payload) >= 5
 		if len(payload) >= 5 {
 			since = binary.LittleEndian.Uint32(payload[1:5])
 		}
-		return GetContacts{Since: since}, nil
+		return GetContacts{Since: since, HasSince: hasSince}, nil
 	case CommandSetDeviceTime:
 		if err := need(code, payload, 5); err != nil {
 			return nil, err

@@ -42,6 +42,37 @@ func TestDecodeRadioParamsGolden(t *testing.T) {
 	}
 }
 
+func TestTypedCommandsRoundTrip(t *testing.T) {
+	commands := []Command{
+		AppStart{Name: "mccli"}, DeviceQuery{TargetVersion: 13},
+		GetContacts{Since: 42, HasSince: true}, SetDeviceTime{UnixSeconds: 1_800_000_000},
+		SetAdvertName{Name: "Paris"},
+		SetAdvertLocation{LatitudeE6: 48_856_600, LongitudeE6: 2_352_200, Altitude: 35, HasAltitude: true},
+		SetRadioParams{FrequencyHz: 869_525_000, BandwidthHz: 62_500, Spreading: 8, CodingRate: 5},
+		SetRadioTXPower{PowerDBm: -5}, GetChannel{Index: 2},
+		SetChannel{Index: 1, Name: "ops", Secret: [16]byte{1, 2, 3}},
+		SetAutoAddConfig{Flags: 0x0e, MaxHops: 4}, SetPathHashMode{Mode: 2},
+		SetFloodScope{Unscoped: true}, SetFloodScope{Null: true}, SetFloodScope{Key: [16]byte{9}},
+		SetDefaultFloodScope{Name: "fr", Key: [16]byte{8}}, SetDefaultFloodScope{Clear: true},
+		SimpleCommand{Kind: CommandSyncNextMessage},
+	}
+	for _, command := range commands {
+		wire, err := MarshalCommand(command)
+		if err != nil {
+			t.Errorf("%T marshal: %v", command, err)
+			continue
+		}
+		decoded, err := DecodeCommand(wire)
+		if err != nil {
+			t.Errorf("%T decode: %v", command, err)
+			continue
+		}
+		if decoded.Code() != command.Code() {
+			t.Errorf("%T code = %d after round trip, want %d", command, decoded.Code(), command.Code())
+		}
+	}
+}
+
 func TestDecodeChannelRejectsReferenceUnsupportedSecret(t *testing.T) {
 	wire := make([]byte, 66)
 	wire[0] = byte(CommandSetChannel)
