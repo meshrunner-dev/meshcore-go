@@ -130,8 +130,15 @@ func TestBuildTextAckBodyMatchesReferenceVariants(t *testing.T) {
 	if err != nil || ack != nil {
 		t.Errorf("CLI ACK = %x, %v; want nil, nil", ack, err)
 	}
-	if _, err := BuildTextAckBody(BuildTextPlaintext(time.Unix(1, 0), TxtTypeCLICommand, "cmd"), plainKey); !errors.Is(err, ErrBadPayloadType) {
-		t.Errorf("CLI command ACK error = %v", err)
+	// Both CLI subtypes are owed nothing, and neither is a fault: the
+	// reference notes "no ack expected" against each in turn.
+	cmd := BuildTextPlaintext(time.Unix(1, 0), TxtTypeCLICommand, "cmd")
+	if ack, err := BuildTextAckBody(cmd, plainKey); err != nil || ack != nil {
+		t.Errorf("CLI command ACK = %x, %v; want nil, nil", ack, err)
+	}
+	// A subtype nobody defines is still one.
+	if _, err := BuildTextAckBody(BuildTextPlaintext(time.Unix(1, 0), 9, "x"), plainKey); !errors.Is(err, ErrBadPayloadType) {
+		t.Errorf("unknown subtype ACK error = %v, want ErrBadPayloadType", err)
 	}
 	if _, err := ParseTextPlaintext(BuildTextPlaintext(time.Unix(1, 0), TxtTypeSignedPlain, "x")); !errors.Is(err, ErrShortFrame) {
 		t.Errorf("short signed text error = %v", err)

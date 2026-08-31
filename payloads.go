@@ -17,6 +17,10 @@ var (
 	// ErrBadHashLength reports a dest/src/channel hash that is not
 	// PathHashSize bytes; the reference always writes exactly that.
 	ErrBadHashLength = errors.New("meshcore: hash is not PathHashSize bytes")
+
+	// ErrNoAck says a text subtype is owed no acknowledgement — not a
+	// failure, the answer to "does this one earn an ack".
+	ErrNoAck = errors.New("meshcore: this text subtype expects no ack")
 )
 
 // GroupChannel is a shared-key channel. The hash is the leading byte(s)
@@ -304,6 +308,40 @@ func BuildTextAck(message, senderPubKey []byte) (*Packet, error) {
 	crc := make([]byte, 4)
 	binary.LittleEndian.PutUint32(crc, AckCRC(message, senderPubKey))
 	return BuildAck(crc)
+}
+
+// BuildCommandAck creates the acknowledgement a repeater owes one
+// decrypted command line. plain is the whole decrypted text and
+// senderPubKey the key its sender correlates on; the preimage is the
+// content up to the end of the text, never the cipher's padding,
+// which the sender did not hash either.
+//
+// A subtype owed nothing answers ErrNoAck — the ordinary answer, not
+// a failure. BuildTextAckBody says the same with a nil body and no
+// error, because a nil slice is a value a caller can carry onward and
+// a nil packet is not.
+//
+// Only the legacy plain subtype earns one. The reference sends its
+// ack before it decides whether the line is a repeat, so a client
+// retrying a command it saw no answer to still learns the line
+// arrived; CLI data and the explicit command subtype carry their own
+// correlation and are answered by the reply alone.
+//
+// Reference: MeshCore simple_repeater onPeerDataRecv, the
+// TXT_TYPE_PLAIN branch that calls createAck(ack_hash).
+func BuildCommandAck(plain, senderPubKey []byte) (*Packet, error) {
+	message, err := ParseTextPlaintext(plain)
+	if err != nil {
+		return nil, err
+	}
+	if message.Type != TxtTypePlain {
+		return nil, ErrNoAck
+	}
+	preimage, err := textAckPreimage(plain, message)
+	if err != nil {
+		return nil, err
+	}
+	return BuildTextAck(preimage, senderPubKey)
 }
 
 // envelope returns dest ‖ src for an addressed payload.

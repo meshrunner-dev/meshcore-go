@@ -89,18 +89,25 @@ func ParseTextPlaintext(plain []byte) (*TextPlaintext, error) {
 	return m, nil
 }
 
-// BuildTextAckBody creates the ACK payload returned for one decrypted text
-// plaintext. Plain text carries its CRC, extended-attempt byte and one random
-// uniqueness byte; signed text carries only its CRC; CLI data expects no ACK
-// body. ackPubKey is the public key the reference hashes for this subtype:
-// the sender's key for plain text and the receiver's key for signed text.
+// TextAckPreimage returns the bytes an ACK hashes for one decrypted
+// text: the content up to the end of the text, and no further. The
+// cipher pads what it seals, and the sender hashed what it wrote, not
+// what the padding made of it — so an ACK computed over the whole
+// plaintext correlates with nothing.
 //
-// Reference: BaseChatMesh onMessageRecv and onSignedMessageRecv.
-func BuildTextAckBody(plain, ackPubKey []byte) ([]byte, error) {
+// Reference: BaseChatMesh onMessageRecv, which hashes 5 + strlen(text)
+// bytes, and the signed variant that skips its four-byte prefix first.
+func TextAckPreimage(plain []byte) ([]byte, error) {
 	message, err := ParseTextPlaintext(plain)
 	if err != nil {
 		return nil, err
 	}
+	return textAckPreimage(plain, message)
+}
+
+// textAckPreimage is TextAckPreimage for a caller that has already
+// parsed, so one reception is not decoded twice on its way to an ack.
+func textAckPreimage(plain []byte, message *TextPlaintext) ([]byte, error) {
 	bodyOffset := 5
 	if message.Type == TxtTypeSignedPlain {
 		if len(message.SignedPrefix) != 4 {
@@ -111,12 +118,38 @@ func BuildTextAckBody(plain, ackPubKey []byte) ([]byte, error) {
 	if bodyOffset+len(message.Text) > len(plain) {
 		return nil, ErrShortFrame
 	}
-	preimage := plain[:bodyOffset+len(message.Text)]
+	return plain[:bodyOffset+len(message.Text)], nil
+}
+
+// BuildTextAckBody creates the ACK payload returned for one decrypted
+// text plaintext. Plain text carries its CRC, extended-attempt byte
+// and one random uniqueness byte; signed text carries only its CRC;
+// both CLI subtypes are owed no body at all. ackPubKey is the public
+// key the reference hashes for this subtype: the sender's key for
+// plain text and the receiver's key for signed text.
+//
+// A subtype owed nothing answers a nil body and a nil error. Its
+// packet-returning sibling, BuildCommandAck, answers ErrNoAck for the
+// same question: a nil slice is a value a caller can carry, a nil
+// packet is not.
+//
+// Reference: BaseChatMesh onMessageRecv and onSignedMessageRecv.
+func BuildTextAckBody(plain, ackPubKey []byte) ([]byte, error) {
+	message, err := ParseTextPlaintext(plain)
+	if err != nil {
+		return nil, err
+	}
+	preimage, err := textAckPreimage(plain, message)
+	if err != nil {
+		return nil, err
+	}
 	switch message.Type {
 	case TxtTypePlain:
 		ack := make([]byte, 6)
 		binary.LittleEndian.PutUint32(ack, AckCRC(preimage, ackPubKey))
-		if tailAt := bodyOffset + len(message.Text) + 1; tailAt < len(plain) {
+		// The attempt byte sits one past the text the preimage ends
+		// on — the null terminator the reference writes lies between.
+		if tailAt := len(preimage) + 1; tailAt < len(plain) {
 			ack[4] = plain[tailAt]
 		}
 		if _, err := rand.Read(ack[5:]); err != nil {
@@ -127,7 +160,9 @@ func BuildTextAckBody(plain, ackPubKey []byte) ([]byte, error) {
 		ack := make([]byte, 4)
 		binary.LittleEndian.PutUint32(ack, AckCRC(preimage, ackPubKey))
 		return ack, nil
-	case TxtTypeCLIData:
+	case TxtTypeCLIData, TxtTypeCLICommand:
+		// Owed no body, which is an answer and not a fault: both
+		// carry their own correlation and are answered by the reply.
 		return nil, nil
 	default:
 		return nil, fmt.Errorf("%w: text subtype %d has no ACK", ErrBadPayloadType, message.Type)

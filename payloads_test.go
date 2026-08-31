@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"testing"
+	"time"
 )
 
 func TestBuildDatagramEnvelope(t *testing.T) {
@@ -288,4 +289,71 @@ func TestCompositionBudgetsMatchTheBuilders(t *testing.T) {
 	if got := SealedBudget(MaxPacketPayload + 10); got != 0 {
 		t.Errorf("an impossible envelope reports %d bytes of room", got)
 	}
+}
+
+func TestBuildCommandAckAnswersOnlyTheLegacySubtype(t *testing.T) {
+	// The reference's repeater acknowledges a command line only when
+	// it arrived as plain text — its newer subtypes carry their own
+	// correlation and are answered by the reply alone. The ack it
+	// sends is the four-byte truncated hash, over the content up to
+	// the end of the text and no further.
+	//
+	// The expectation is the reference's own, not ours recomputed: the
+	// corpus carries this exact plaintext under ack_crc, so a preimage
+	// that widened to the cipher's padding would fail here instead of
+	// cancelling itself out on both sides of the comparison.
+	sender := decodeHex(t, "68979c626581cc52e9cc6dfea69ac1f4cfd9d73228a4b4fbff5d995a7c6cc7ff")
+	referenceAck := decodeHex(t, "dce9d160")
+	for _, c := range []struct {
+		name    string
+		txtType uint8
+		ack     bool
+	}{
+		{"plain", TxtTypePlain, true},
+		{"cli data", TxtTypeCLIData, false},
+		{"cli command", TxtTypeCLICommand, false},
+		{"signed plain", TxtTypeSignedPlain, false},
+	} {
+		plain := BuildTextPlaintext(time.Unix(0x11223344, 0), c.txtType, "hello")
+		// What a decryption really hands over: the text, its null
+		// terminator, an attempt byte and the cipher's padding. The
+		// ACK must stop at the text, so these bytes are what tells
+		// a preimage that runs too far from one that stops right.
+		plain = append(plain, 0x00, 0x07, 0xAA, 0xBB, 0xCC)
+		if c.txtType == TxtTypeSignedPlain {
+			// Signed text carries a four-byte sender prefix ahead of
+			// its words; the plain builder writes none, and a text
+			// without it does not parse.
+			plain = append(plain[:5], append([]byte{9, 8, 7, 6}, plain[5:]...)...)
+		}
+		pkt, err := BuildCommandAck(plain, sender)
+		if !c.ack {
+			if !errors.Is(err, ErrNoAck) {
+				t.Errorf("%s: err %v, want ErrNoAck", c.name, err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if pkt.PayloadType() != PayloadTypeAck {
+			t.Errorf("%s: payload type %v", c.name, pkt.PayloadType())
+		}
+		if len(pkt.Payload) != 4 {
+			t.Errorf("%s: %d ack bytes, want the reference's four", c.name, len(pkt.Payload))
+		}
+		if !bytes.Equal(pkt.Payload, referenceAck) {
+			t.Errorf("%s: ack % X, want % X", c.name, pkt.Payload, referenceAck)
+		}
+	}
+}
+
+// decodeHex is a corpus value read as the bytes it names.
+func decodeHex(t *testing.T, s string) []byte {
+	t.Helper()
+	b, err := hex.DecodeString(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
