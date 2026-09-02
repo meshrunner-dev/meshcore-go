@@ -176,6 +176,23 @@ func pathBytes(pathLen uint8) int {
 	return int(pathLen&63) * (int(pathLen>>6) + 1)
 }
 
+// The roles a server grants its clients — the reference's PERM_ACL_*
+// in ClientACL.h, living in the low two bits of the permission byte.
+// Guest is the zero role and the one no server persists: granting it
+// is how an entry is removed. Admin is admin at exactly three, never
+// at "non-zero". The upper bits are the server's own (telemetry
+// permissions on the reference) and survive a re-login untouched.
+const (
+	PermRoleMask  uint8 = 0x03
+	PermGuest     uint8 = 0x00
+	PermReadOnly  uint8 = 0x01
+	PermReadWrite uint8 = 0x02
+	PermAdmin     uint8 = 0x03
+)
+
+// Role reads the role out of a permission byte.
+func Role(perms uint8) uint8 { return perms & PermRoleMask }
+
 // LoginReply is what a server sends back when a login succeeds: its
 // clock, the verdict, the role and permissions granted, and the reply
 // level it speaks at. The random blob exists so two logins never hash
@@ -201,6 +218,73 @@ const loginReplyLen = 13
 func FrameKeepAliveRequest(syncSince uint32) []byte {
 	out := []byte{ReqKeepAlive}
 	return binary.LittleEndian.AppendUint32(out, syncSince)
+}
+
+// keepAlivePlainLen is the plaintext a keep-alive occupies once its
+// cursor is present: the admin tag, the type and four cursor bytes. A
+// shorter request carries no cursor, and both ends hash it as though
+// the cursor were four zero bytes — the reference server zero-fills
+// the slot before hashing exactly so the client's expectation matches.
+const keepAlivePlainLen = 9
+
+// ParseKeepAliveRequest reads the cursor out of a keep-alive body — the
+// bytes after the admin tag. Zero, whether the client sent zero or
+// nothing at all, means "leave my cursor where it is"; a room applies
+// any other value as the client's word on what it already holds.
+func ParseKeepAliveRequest(body []byte) (uint32, error) {
+	if len(body) < 1 {
+		return 0, ErrShortFrame
+	}
+	if body[0] != ReqKeepAlive {
+		return 0, fmt.Errorf("%w: request %#02x is not a keep-alive", ErrBadPayloadType, body[0])
+	}
+	if len(body) < 1+4 {
+		return 0, nil
+	}
+	return binary.LittleEndian.Uint32(body[1:]), nil
+}
+
+// KeepAliveAckCRC is the acknowledgement both ends compute for one
+// keep-alive: AckCRC over the request's first nine plaintext bytes —
+// tag, type and cursor, the cursor read as zeros when the request was
+// too short to carry one — and the CLIENT's public key. plain is the
+// whole decrypted request, from its tag; the client computes the same
+// value over what it sent to recognise the answer.
+//
+// Reference: simple_room_server onPeerDataRecv and BaseChatMesh
+// checkConnections, which both hash nine bytes and the client key.
+func KeepAliveAckCRC(plain, clientPubKey []byte) (uint32, error) {
+	if len(plain) < AdminTagSize+1 {
+		return 0, ErrShortFrame
+	}
+	var head [keepAlivePlainLen]byte
+	copy(head[:], plain)
+	if len(plain) < keepAlivePlainLen {
+		clear(head[AdminTagSize+1:])
+	}
+	return AckCRC(head[:], clientPubKey), nil
+}
+
+// FrameKeepAliveAck builds the payload of the ACK a room answers a
+// keep-alive with: the four CRC bytes, then how many posts the client
+// has not yet received — the one ACK on the mesh that carries a fifth
+// byte. Wrap it with BuildAck.
+func FrameKeepAliveAck(crc uint32, unsynced uint8) []byte {
+	out := binary.LittleEndian.AppendUint32(make([]byte, 0, 5), crc)
+	return append(out, unsynced)
+}
+
+// ParseKeepAliveAck reads one on the client side. A plain four-byte
+// ACK — a repeater's answer, or an older room's — reports no count.
+func ParseKeepAliveAck(payload []byte) (crc uint32, unsynced uint8, err error) {
+	if len(payload) < 4 {
+		return 0, 0, ErrShortFrame
+	}
+	crc = binary.LittleEndian.Uint32(payload)
+	if len(payload) > 4 {
+		unsynced = payload[4]
+	}
+	return crc, unsynced, nil
 }
 
 // FrameTelemetryRequest builds the reference's telemetry request body and

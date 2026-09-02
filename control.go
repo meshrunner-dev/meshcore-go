@@ -35,6 +35,9 @@ type AdvTypeFilter uint8
 // RepeaterFilter matches only repeaters — the common discovery target.
 func RepeaterFilter() AdvTypeFilter { return 1 << AdvTypeRepeater }
 
+// RoomFilter matches only room servers.
+func RoomFilter() AdvTypeFilter { return 1 << AdvTypeRoom }
+
 // Includes reports whether nodes of advType should answer.
 func (f AdvTypeFilter) Includes(advType uint8) bool { return f&(1<<advType) != 0 }
 

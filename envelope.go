@@ -159,6 +159,25 @@ func ParseMultipart(payload []byte) (*Multipart, error) {
 	}, nil
 }
 
+// ParseMultiAck reads what BuildMultiAck wrote: the CRC of the ACK
+// inside and how many copies are still to come. A MULTIPART carrying
+// anything but an ACK is refused as the wrong payload, not as a short
+// one.
+func ParseMultiAck(payload []byte) (crc uint32, remaining uint8, err error) {
+	mp, err := ParseMultipart(payload)
+	if err != nil {
+		return 0, 0, err
+	}
+	if mp.Inner != PayloadTypeAck {
+		return 0, 0, fmt.Errorf("ParseMultiAck: %w: inner %v", ErrBadPayloadType, mp.Inner)
+	}
+	crc, err = ParseAck(mp.Data)
+	if err != nil {
+		return 0, 0, err
+	}
+	return crc, mp.Remaining, nil
+}
+
 // UnwrapMultipart opens a MULTIPART and returns both halves of what a
 // relay needs: the parsed wrapper, and a copy of the packet carrying
 // the inner payload alone. Header, path and transport codes are left

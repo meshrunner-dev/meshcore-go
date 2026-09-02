@@ -21,6 +21,10 @@ const (
 	TxtTypeCLICommand  uint8 = 3 // an explicit CLI command
 )
 
+// signedPrefixSize is the author prefix a signed-plain text carries
+// ahead of its words: the first bytes of the author's public key.
+const signedPrefixSize = 4
+
 // TextPlaintext is the decrypted content of a TXT_MSG (the plaintext
 // behind a peer Datagram).
 type TextPlaintext struct {
@@ -58,6 +62,28 @@ func BuildTextPlaintextAttempt(sentAt time.Time, txtType uint8, text string, att
 	return out
 }
 
+// BuildSignedTextPlaintext builds the plaintext of a signed-plain text
+// — the subtype a room server pushes posts in: the post's timestamp,
+// the flags byte carrying the subtype and two attempt bits, the
+// author's four-byte key prefix, then the text with no terminator (the
+// cipher's padding ends it). The attempt bits are the reference's
+// random two: a retry must hash differently from the push it repeats,
+// and so must the ACK it expects, so the caller draws them fresh per
+// attempt. Seal it with BuildDatagram(PayloadTypeTxtMsg, …);
+// ParseTextPlaintext reads it back with the prefix in SignedPrefix.
+//
+// Reference: simple_room_server pushPostToClient.
+func BuildSignedTextPlaintext(sentAt time.Time, authorPrefix []byte, text string, attempt uint8) ([]byte, error) {
+	if len(authorPrefix) != signedPrefixSize {
+		return nil, fmt.Errorf("%w: a signed text carries %d author bytes", ErrBadKeyPrefix, signedPrefixSize)
+	}
+	out := make([]byte, 5, 5+signedPrefixSize+len(text))
+	binary.LittleEndian.PutUint32(out, uint32(sentAt.Unix()))
+	out[4] = TxtTypeSignedPlain<<2 | attempt&0x03
+	out = append(out, authorPrefix...)
+	return append(out, text...), nil
+}
+
 // ParseTextPlaintext decodes a TXT_MSG plaintext. The body may be zero-
 // padded by the cipher block, so the text ends at its first NUL; a
 // non-zero byte past that NUL is the extended retransmission counter.
@@ -75,11 +101,11 @@ func ParseTextPlaintext(plain []byte) (*TextPlaintext, error) {
 	// A signed message carries a 4-byte prefix (the sender's sync time)
 	// ahead of the text.
 	if m.Type == TxtTypeSignedPlain {
-		if len(body) < 4 {
+		if len(body) < signedPrefixSize {
 			return nil, ErrShortFrame
 		}
-		m.SignedPrefix = append([]byte(nil), body[:4]...)
-		body = body[4:]
+		m.SignedPrefix = append([]byte(nil), body[:signedPrefixSize]...)
+		body = body[signedPrefixSize:]
 	}
 	text, tail := splitCString(body)
 	m.Text = text
@@ -110,7 +136,7 @@ func TextAckPreimage(plain []byte) ([]byte, error) {
 func textAckPreimage(plain []byte, message *TextPlaintext) ([]byte, error) {
 	bodyOffset := 5
 	if message.Type == TxtTypeSignedPlain {
-		if len(message.SignedPrefix) != 4 {
+		if len(message.SignedPrefix) != signedPrefixSize {
 			return nil, ErrShortFrame
 		}
 		bodyOffset += len(message.SignedPrefix)

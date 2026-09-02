@@ -68,10 +68,12 @@ tightly for subpackages to pay their way.
 | Cipher | AES-128-ECB + truncated HMAC-SHA256 (`EncryptThenMAC`/`MACThenDecrypt`), reference-faithful |
 | Payloads, build side | ADVERT (signed, + app data), datagrams (TXT/REQ/RESPONSE), ANON_REQ, group datagrams + channel PSK handling, PATH returns, ACK/multi-ACK + `AckCRC`, TRACE, RAW_CUSTOM, CONTROL |
 | Debug & logging | three print levels on every protocol object — `String()` one-liner for trace logs (plain `%v`), `Packet.Summary()` minimal form, `Dump()` framed multi-line view with hex dump — plus `Packet.RawHex()`; `LocalIdentity`/`GroupChannel` redact themselves under every fmt verb |
-| Payloads, receive side | envelope splitting and authenticated opening for every payload type (`ParseDatagram`/`ParseAnonDatagram`/`ParseGroupDatagram` + `Open`, `DecodePathReturn`, `ParseAck`, `ParseMultipart`, `ParseTrace`) |
+| Payloads, receive side | envelope splitting and authenticated opening for every payload type (`ParseDatagram`/`ParseAnonDatagram`/`ParseGroupDatagram` + `Open`, `DecodePathReturn`, `ParseAck`, `ParseMultiAck`, `ParseMultipart`, `ParseTrace`) |
+| Servers | what a repeater or room server answers with: the login reply and its roles (`Perm*`, `Role`), keep-alive with its counted ACK (`KeepAliveAckCRC`, `FrameKeepAliveAck`), the room login (`ParseRoomLogin`), signed-plain posts (`BuildSignedTextPlaintext`), `RepeaterStats`/`RoomStats`, the access list, neighbours |
 
-Out of scope here: application-layer message internals (chat timestamp/attempt
-framing, room-server and CLI protocols) — those belong to higher layers.
+Out of scope here: the CLI command grammar itself (an opaque string on
+either side of `TxtTypeCLICommand`/`TxtTypeCLIData`) and the companion
+serial protocol's application semantics — those belong to higher layers.
 
 ## Commands
 
