@@ -163,7 +163,7 @@ func ParseMultipart(payload []byte) (*Multipart, error) {
 // inside and how many copies are still to come. A MULTIPART carrying
 // anything but an ACK is refused as the wrong payload, not as a short
 // one.
-func ParseMultiAck(payload []byte) (crc uint32, remaining uint8, err error) {
+func ParseMultiAck(payload []byte) (uint32, uint8, error) {
 	mp, err := ParseMultipart(payload)
 	if err != nil {
 		return 0, 0, err
@@ -171,7 +171,7 @@ func ParseMultiAck(payload []byte) (crc uint32, remaining uint8, err error) {
 	if mp.Inner != PayloadTypeAck {
 		return 0, 0, fmt.Errorf("ParseMultiAck: %w: inner %v", ErrBadPayloadType, mp.Inner)
 	}
-	crc, err = ParseAck(mp.Data)
+	crc, err := ParseAck(mp.Data)
 	if err != nil {
 		return 0, 0, err
 	}

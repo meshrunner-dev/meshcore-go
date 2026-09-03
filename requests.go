@@ -203,14 +203,28 @@ type LoginReply struct {
 	Result uint8
 	// KeepAlive is the reference's legacy hint, in units of sixteen
 	// seconds, and ships zero.
-	KeepAlive     uint8
+	KeepAlive uint8
+	// IsAdmin and Guest are the two marks the legacy role byte can
+	// carry — 1 for an admin, 2 for a client whose permission byte is
+	// wholly zero — and exactly one of them, or neither. The repeater
+	// only ever writes the first; the room server writes both, and a
+	// companion shows the byte to its application as it came.
 	IsAdmin       bool
+	Guest         bool
 	Permissions   uint8
 	FirmwareLevel uint8
 }
 
 // loginReplyLen is the reference's reply, field for field.
 const loginReplyLen = 13
+
+// The legacy role byte's two marks: the repeater's is_admin, and the
+// room server's "permissions == 0" — a guest — which its clients
+// still read (simple_room_server onAnonDataRecv, reply_data[6]).
+const (
+	loginMarkAdmin uint8 = 1
+	loginMarkGuest uint8 = 2
+)
 
 // FrameKeepAliveRequest builds the authenticated keep-alive body. The room
 // synchronisation cursor is present for every contact; non-room peers simply
@@ -276,15 +290,15 @@ func FrameKeepAliveAck(crc uint32, unsynced uint8) []byte {
 
 // ParseKeepAliveAck reads one on the client side. A plain four-byte
 // ACK — a repeater's answer, or an older room's — reports no count.
-func ParseKeepAliveAck(payload []byte) (crc uint32, unsynced uint8, err error) {
+func ParseKeepAliveAck(payload []byte) (uint32, uint8, error) {
 	if len(payload) < 4 {
 		return 0, 0, ErrShortFrame
 	}
-	crc = binary.LittleEndian.Uint32(payload)
+	var unsynced uint8
 	if len(payload) > 4 {
 		unsynced = payload[4]
 	}
-	return crc, unsynced, nil
+	return binary.LittleEndian.Uint32(payload), unsynced, nil
 }
 
 // FrameTelemetryRequest builds the reference's telemetry request body and
@@ -313,8 +327,11 @@ func FrameLoginReply(r LoginReply) ([]byte, error) {
 	binary.LittleEndian.PutUint32(out, r.Clock)
 	out[4] = r.Result
 	out[5] = r.KeepAlive
-	if r.IsAdmin {
-		out[6] = 1
+	switch {
+	case r.IsAdmin:
+		out[6] = loginMarkAdmin
+	case r.Guest:
+		out[6] = loginMarkGuest
 	}
 	out[7] = r.Permissions
 	if _, err := rand.Read(out[8:12]); err != nil {
@@ -333,7 +350,8 @@ func ParseLoginReply(body []byte) (*LoginReply, error) {
 		Clock:         binary.LittleEndian.Uint32(body),
 		Result:        body[4],
 		KeepAlive:     body[5],
-		IsAdmin:       body[6] != 0,
+		IsAdmin:       body[6] == loginMarkAdmin,
+		Guest:         body[6] == loginMarkGuest,
 		Permissions:   body[7],
 		FirmwareLevel: body[12],
 	}, nil
@@ -369,7 +387,10 @@ const RepeaterStatsLen = 56
 
 // AppendTo packs the statistics in the reference's order, which is
 // the order its C struct lays out in memory — every field aligned to
-// its own width, no padding needed.
+// its own width, no padding needed. The room's block repeats this
+// prefix on purpose; see RoomStats.
+//
+//nolint:dupl // the room's stats repeat this prefix, deliberately
 func (s RepeaterStats) AppendTo(b []byte) []byte {
 	u16 := func(v uint16) { b = binary.LittleEndian.AppendUint16(b, v) }
 	u32 := func(v uint32) { b = binary.LittleEndian.AppendUint32(b, v) }

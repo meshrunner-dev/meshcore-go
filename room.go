@@ -79,7 +79,12 @@ type RoomStats struct {
 const RoomStatsLen = 52
 
 // AppendTo packs the statistics in the reference's order — its C
-// struct's memory layout, every field aligned to its own width.
+// struct's memory layout, every field aligned to its own width. The
+// first forty-eight bytes are laid out again rather than shared with
+// the repeater's: each struct stays a flat literal whose field names
+// map one to one onto the reference's, which is what a reader checks.
+//
+//nolint:dupl // the repeater's prefix, deliberately repeated
 func (s RoomStats) AppendTo(b []byte) []byte {
 	u16 := func(v uint16) { b = binary.LittleEndian.AppendUint16(b, v) }
 	u32 := func(v uint32) { b = binary.LittleEndian.AppendUint32(b, v) }

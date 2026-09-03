@@ -263,3 +263,31 @@ func TestMultiAckRoundTrip(t *testing.T) {
 		t.Errorf("a short ack parsed: %v", err)
 	}
 }
+
+// The room's login reply marks a guest in the legacy role byte — the
+// reference room writes 2 where a repeater writes 0 — and a client
+// reads either mark back without mistaking one for the other.
+func TestTheLoginReplyMarksGuestsTheRoomsWay(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		reply LoginReply
+		mark  byte
+	}{
+		{"admin", LoginReply{IsAdmin: true, Permissions: PermAdmin}, 1},
+		{"guest", LoginReply{Guest: true, Permissions: 0}, 2},
+		{"member", LoginReply{Permissions: PermReadWrite}, 0},
+		{"admin outranks the guest mark", LoginReply{IsAdmin: true, Guest: true, Permissions: PermAdmin}, 1},
+	} {
+		body, err := FrameLoginReply(c.reply)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body[6] != c.mark {
+			t.Errorf("%s: role byte %d, want %d", c.name, body[6], c.mark)
+		}
+		back, err := ParseLoginReply(body)
+		if err != nil || back.IsAdmin != (c.mark == 1) || back.Guest != (c.mark == 2) {
+			t.Errorf("%s: parsed %+v, %v", c.name, back, err)
+		}
+	}
+}
