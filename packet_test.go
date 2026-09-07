@@ -122,6 +122,38 @@ func TestRoundTripEveryRouteType(t *testing.T) {
 	}
 }
 
+// The descriptor helpers read a bare path_len the way the packet reads
+// its own: hops in the low six bits, hash width minus one in the high
+// two — the reference's out_path_len encoding, so a consumer keeping a
+// contact's descriptor never masks the byte itself.
+func TestPathDescriptorsReadLikeThePacketDoes(t *testing.T) {
+	cases := []struct {
+		pathLen           uint8
+		hops, size, bytes int
+	}{
+		{0x00, 0, 1, 0},
+		{0x3F, 63, 1, 63},
+		{0x41, 1, 2, 2},
+		{0x40 | 32, 32, 2, 64},
+		{0x80 | 21, 21, 3, 63},
+		{0xC0 | 5, 5, 4, 20}, // reserved width, still read as encoded
+	}
+	for _, c := range cases {
+		if PathHops(c.pathLen) != c.hops || PathHashSizeOf(c.pathLen) != c.size || PathByteLen(c.pathLen) != c.bytes {
+			t.Errorf("0x%02x: hops %d, size %d, bytes %d — want %d, %d, %d", c.pathLen,
+				PathHops(c.pathLen), PathHashSizeOf(c.pathLen), PathByteLen(c.pathLen), c.hops, c.size, c.bytes)
+		}
+		p := &Packet{PathLen: c.pathLen}
+		if p.PathHashCount() != PathHops(c.pathLen) || p.PathHashSize() != PathHashSizeOf(c.pathLen) {
+			t.Errorf("0x%02x: the packet reads %d×%d, the helpers %d×%d", c.pathLen,
+				p.PathHashCount(), p.PathHashSize(), PathHops(c.pathLen), PathHashSizeOf(c.pathLen))
+		}
+	}
+	if SignedPrefixSize != 4 {
+		t.Fatalf("a signed text carries %d author bytes, the reference carries 4", SignedPrefixSize)
+	}
+}
+
 func TestValidPathLen(t *testing.T) {
 	cases := []struct {
 		pathLen uint8

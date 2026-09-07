@@ -178,16 +178,30 @@ func (p *Packet) ConsumeNextHop() ([]byte, error) {
 	return hop, nil
 }
 
+// A path descriptor — the wire's path_len byte, and the out_path_len
+// the reference keeps per contact — packs two fields: the hop count in
+// its low six bits and the per-hop hash width, minus one, in its high
+// two. These read them, so no consumer masks the byte itself.
+
+// PathHops is the number of hops a path descriptor counts.
+func PathHops(pathLen uint8) int { return int(pathLen & 63) }
+
+// PathHashSizeOf is the per-hop hash width a path descriptor declares,
+// in bytes: one to four, four being reserved.
+func PathHashSizeOf(pathLen uint8) int { return int(pathLen>>6) + 1 }
+
+// PathByteLen is how many bytes the path a descriptor describes
+// occupies: its hops at its hash width.
+func PathByteLen(pathLen uint8) int { return PathHops(pathLen) * PathHashSizeOf(pathLen) }
+
 // ValidPathLen reports whether an encoded path descriptor is
 // well-formed: the reserved 4-byte hash size is refused, and the
 // described path must fit MaxPathSize.
 func ValidPathLen(pathLen uint8) bool {
-	count := int(pathLen & 63)
-	size := int(pathLen>>6) + 1
-	if size == 4 {
+	if PathHashSizeOf(pathLen) == 4 {
 		return false // reserved
 	}
-	return count*size <= MaxPathSize
+	return PathByteLen(pathLen) <= MaxPathSize
 }
 
 // RawLength returns the encoded length of the packet in bytes.

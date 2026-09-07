@@ -21,9 +21,9 @@ const (
 	TxtTypeCLICommand  uint8 = 3 // an explicit CLI command
 )
 
-// signedPrefixSize is the author prefix a signed-plain text carries
+// SignedPrefixSize is the author prefix a signed-plain text carries
 // ahead of its words: the first bytes of the author's public key.
-const signedPrefixSize = 4
+const SignedPrefixSize = 4
 
 // TextPlaintext is the decrypted content of a TXT_MSG (the plaintext
 // behind a peer Datagram).
@@ -74,10 +74,10 @@ func BuildTextPlaintextAttempt(sentAt time.Time, txtType uint8, text string, att
 //
 // Reference: simple_room_server pushPostToClient.
 func BuildSignedTextPlaintext(sentAt time.Time, authorPrefix []byte, text string, attempt uint8) ([]byte, error) {
-	if len(authorPrefix) != signedPrefixSize {
-		return nil, fmt.Errorf("%w: a signed text carries %d author bytes", ErrBadKeyPrefix, signedPrefixSize)
+	if len(authorPrefix) != SignedPrefixSize {
+		return nil, fmt.Errorf("%w: a signed text carries %d author bytes", ErrBadKeyPrefix, SignedPrefixSize)
 	}
-	out := make([]byte, 5, 5+signedPrefixSize+len(text))
+	out := make([]byte, 5, 5+SignedPrefixSize+len(text))
 	binary.LittleEndian.PutUint32(out, uint32(sentAt.Unix()))
 	out[4] = TxtTypeSignedPlain<<2 | attempt&0x03
 	out = append(out, authorPrefix...)
@@ -101,11 +101,11 @@ func ParseTextPlaintext(plain []byte) (*TextPlaintext, error) {
 	// A signed message carries a 4-byte prefix (the sender's sync time)
 	// ahead of the text.
 	if m.Type == TxtTypeSignedPlain {
-		if len(body) < signedPrefixSize {
+		if len(body) < SignedPrefixSize {
 			return nil, ErrShortFrame
 		}
-		m.SignedPrefix = append([]byte(nil), body[:signedPrefixSize]...)
-		body = body[signedPrefixSize:]
+		m.SignedPrefix = append([]byte(nil), body[:SignedPrefixSize]...)
+		body = body[SignedPrefixSize:]
 	}
 	text, tail := splitCString(body)
 	m.Text = text
@@ -136,7 +136,7 @@ func TextAckPreimage(plain []byte) ([]byte, error) {
 func textAckPreimage(plain []byte, message *TextPlaintext) ([]byte, error) {
 	bodyOffset := 5
 	if message.Type == TxtTypeSignedPlain {
-		if len(message.SignedPrefix) != signedPrefixSize {
+		if len(message.SignedPrefix) != SignedPrefixSize {
 			return nil, ErrShortFrame
 		}
 		bodyOffset += len(message.SignedPrefix)
