@@ -237,6 +237,22 @@ func ParseGroupData(plain []byte) (*GroupDataPlaintext, error) {
 	}, nil
 }
 
+// ValidNodeName reports whether a name is one the reference accepts at
+// a console: it refuses [ ] \ : , ? *. No wire format asks for that —
+// an advert carries any bytes, and CMD_SET_ADVERT_NAME stores a name
+// unread — but a name is joined into text its reader takes apart
+// again, and two of the seven cut there. BuildGroupText writes
+// "<sender>: <text>" for ParseGroupText to split on the first ": ",
+// and an application writes a mention as "@[<name>]" and matches its
+// own by containment, so a bracketed name carries a second mention
+// whole. Validate a name before it reaches either.
+//
+// Reference: MeshCore AdvertDataParser::isValidName, called from
+// companion_radio MyMesh::handleCommand.
+func ValidNodeName(name string) bool {
+	return !strings.ContainsAny(name, `[]\:,?*`)
+}
+
 // BuildGroupText builds a GRP_TXT plaintext: timestamp, a zero flags
 // byte (plain is the only group subtype the reference accepts), then
 // "sender: text". Seal it with BuildGroupDatagram(PayloadTypeGrpTxt, …).

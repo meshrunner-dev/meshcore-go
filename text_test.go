@@ -207,3 +207,19 @@ func TestGroupDataReferenceBytesAndRoundTrip(t *testing.T) {
 		t.Errorf("oversized group data error = %v", err)
 	}
 }
+
+func TestValidNodeNameMatchesTheReferenceSet(t *testing.T) {
+	// AdvertDataParser::isValidName, character for character.
+	for _, bad := range []string{"a[b", "a]b", `a\b`, "a:b", "a,b", "a?b", "a*b"} {
+		if ValidNodeName(bad) {
+			t.Errorf("ValidNodeName(%q) = true", bad)
+		}
+	}
+	// Everything else passes, the empty name included: the reference
+	// walks the string and an empty walk refuses nothing.
+	for _, good := range []string{"", "Pouet", "FR94VIN Étienne", "a-b_c.d/e", "#1 (main)"} {
+		if !ValidNodeName(good) {
+			t.Errorf("ValidNodeName(%q) = false", good)
+		}
+	}
+}
