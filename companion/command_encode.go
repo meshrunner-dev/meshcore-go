@@ -53,6 +53,14 @@ func MarshalCommand(command Command) ([]byte, error) {
 		if c.Flood {
 			out = append(out, 1)
 		}
+	case RunCLICommand:
+		// Two characters is the reference's own floor: a shorter line
+		// falls through its command chain unanswered, so refusing here
+		// is louder than sending a frame nothing will run.
+		if len(c.Line) < 2 {
+			return nil, fmt.Errorf("%w: CLI command line is %d bytes, needs 2", ErrMalformedCommand, len(c.Line))
+		}
+		out = append([]byte{byte(CommandRunCLICommand)}, c.Line...)
 	case SetAdvertName:
 		if c.Name == "" {
 			return nil, fmt.Errorf("%w: advert name command needs one byte", ErrMalformedCommand)

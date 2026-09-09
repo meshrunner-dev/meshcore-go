@@ -54,6 +54,7 @@ func TestTypedCommandsRoundTrip(t *testing.T) {
 			RecipientPrefix: [6]byte{1, 2, 3, 4, 5, 6}, Text: "hello"},
 		SendChannelText{TextType: 0, Channel: 1, UnixSeconds: 1_800_000_001, Text: "ops"},
 		SendSelfAdvert{}, SendSelfAdvert{Flood: true},
+		RunCLICommand{Line: "get name"},
 		SetRadioParams{FrequencyKHz: 869_525, BandwidthHz: 62_500, Spreading: 8, CodingRate: 5},
 		SetRadioTXPower{PowerDBm: -5},
 		SetTuningParams{RXDelayMilli: 2500, AirtimeFactorMilli: 1250},
@@ -98,6 +99,48 @@ func TestTypedCommandsRoundTrip(t *testing.T) {
 		if decoded.Code() != command.Code() {
 			t.Errorf("%T code = %d after round trip, want %d", command, decoded.Code(), command.Code())
 		}
+	}
+}
+
+func TestCLICommandAndReplyGolden(t *testing.T) {
+	// The reference reads the line from byte 1 to the end of the frame
+	// and answers RESP_CODE_CLI_REPLY the same way.
+	line, err := MarshalCommand(RunCLICommand{Line: "get name"})
+	want := append([]byte{66}, "get name"...)
+	if err != nil || !bytes.Equal(line, want) {
+		t.Fatalf("CLI command = % X, %v", line, err)
+	}
+	decoded, err := DecodeCommand(want)
+	if err != nil {
+		t.Fatalf("CLI command decode: %v", err)
+	}
+	if got, ok := decoded.(RunCLICommand); !ok || got.Line != "get name" {
+		t.Fatalf("decoded CLI command = %#v", decoded)
+	}
+	// A companion may null-terminate the line, as the reference does
+	// before running it.
+	terminated, err := DecodeCommand(append(append([]byte{66}, "get name"...), 0))
+	if err != nil {
+		t.Fatalf("null-terminated CLI command decode: %v", err)
+	}
+	if got, ok := terminated.(RunCLICommand); !ok || got.Line != "get name" {
+		t.Fatalf("null-terminated CLI command = %#v", terminated)
+	}
+	// Under three bytes the reference runs nothing, so neither end
+	// pretends the frame is a command.
+	if _, err := DecodeCommand([]byte{66, 'x'}); !errors.Is(err, ErrMalformedCommand) {
+		t.Fatalf("one-character CLI command error = %v, want malformed command", err)
+	}
+	if _, err := MarshalCommand(RunCLICommand{Line: "x"}); !errors.Is(err, ErrMalformedCommand) {
+		t.Fatalf("one-character CLI encode error = %v, want malformed command", err)
+	}
+	reply, err := MarshalResponse(CLIReply{Text: "FR94VIN"})
+	if err != nil || !bytes.Equal(reply, append([]byte{29}, "FR94VIN"...)) {
+		t.Fatalf("CLI reply = % X, %v", reply, err)
+	}
+	// The reply is a response, not a push: a mailbox may carry it back.
+	if _, err := MarshalResponse(EncodedResponse{Payload: reply}); err != nil {
+		t.Fatalf("durable CLI reply: %v", err)
 	}
 }
 

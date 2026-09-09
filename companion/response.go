@@ -27,7 +27,7 @@ type EncodedResponse struct {
 }
 
 func (r EncodedResponse) MarshalBinary() ([]byte, error) {
-	if len(r.Payload) == 0 || ResponseCode(r.Payload[0]) > ResponseDefaultFloodScope {
+	if len(r.Payload) == 0 || ResponseCode(r.Payload[0]) > ResponseCLIReply {
 		return nil, fmt.Errorf("%w: encoded response code", ErrInvalidResponse)
 	}
 	return append([]byte(nil), r.Payload...), nil
@@ -346,6 +346,17 @@ func (r ChannelData) MarshalBinary() ([]byte, error) {
 	out = binary.LittleEndian.AppendUint16(out, r.DataType)
 	out = append(out, byte(len(r.Data)))
 	return append(out, r.Data...), nil
+}
+
+// CLIReply answers RunCLICommand with whatever the line printed. The text
+// crosses whole; MarshalResponse bounds the frame, and what to do with an
+// answer too long to fit belongs to the host that produced it.
+type CLIReply struct {
+	Text string
+}
+
+func (r CLIReply) MarshalBinary() ([]byte, error) {
+	return append([]byte{byte(ResponseCLIReply)}, r.Text...), nil
 }
 
 // Push is an unsolicited application notification. Body excludes the push

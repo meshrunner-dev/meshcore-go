@@ -118,6 +118,16 @@ type SetAdvertName struct {
 func (SetAdvertName) Code() CommandCode { return CommandSetAdvertName }
 func (SetAdvertName) isCommand()        {}
 
+// RunCLICommand carries one CommonCLI line for the companion to run on its
+// own behalf. The reference refuses a frame shorter than three bytes — the
+// code and at least two characters — and answers with CLIReply.
+type RunCLICommand struct {
+	Line string
+}
+
+func (RunCLICommand) Code() CommandCode { return CommandRunCLICommand }
+func (RunCLICommand) isCommand()        {}
+
 // SetAdvertLocation stores integer millionths of a degree. Altitude is
 // optional in the reference and presently retained but not acted upon.
 type SetAdvertLocation struct {
@@ -516,6 +526,11 @@ func DecodeCommand(payload []byte) (Command, error) {
 			UnixSeconds: binary.LittleEndian.Uint32(payload[3:7]), Text: string(payload[7:])}, nil
 	case CommandSendSelfAdvert:
 		return SendSelfAdvert{Flood: len(payload) >= 2 && payload[1] == 1}, nil
+	case CommandRunCLICommand:
+		if err := need(code, payload, 3); err != nil {
+			return nil, err
+		}
+		return RunCLICommand{Line: cString(payload[1:])}, nil
 	case CommandSetAdvertName:
 		if err := need(code, payload, 2); err != nil {
 			return nil, err

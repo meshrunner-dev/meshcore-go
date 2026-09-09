@@ -75,6 +75,7 @@ const (
 	CommandSetDefaultFloodScope CommandCode = 63
 	CommandGetDefaultFloodScope CommandCode = 64
 	CommandSendRawPacket        CommandCode = 65
+	CommandRunCLICommand        CommandCode = 66
 )
 
 // ResponseCode identifies a synchronous companion-to-application response.
@@ -111,6 +112,7 @@ const (
 	ResponseAllowedRepeatFreq ResponseCode = 26
 	ResponseChannelData       ResponseCode = 27
 	ResponseDefaultFloodScope ResponseCode = 28
+	ResponseCLIReply          ResponseCode = 29
 )
 
 // PushCode identifies an unsolicited companion-to-application notification.
