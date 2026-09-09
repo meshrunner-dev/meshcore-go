@@ -54,9 +54,9 @@ func MarshalCommand(command Command) ([]byte, error) {
 			out = append(out, 1)
 		}
 	case RunCLICommand:
-		// Two characters is the reference's own floor: a shorter line
-		// falls through its command chain unanswered, so refusing here
-		// is louder than sending a frame nothing will run.
+		// Two characters is the reference's own floor: a shorter frame
+		// misses this branch and earns an unsupported-command error,
+		// so refusing here beats sending one that cannot run.
 		if len(c.Line) < 2 {
 			return nil, fmt.Errorf("%w: CLI command line is %d bytes, needs 2", ErrMalformedCommand, len(c.Line))
 		}

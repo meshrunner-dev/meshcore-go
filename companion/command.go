@@ -118,7 +118,7 @@ type SetAdvertName struct {
 func (SetAdvertName) Code() CommandCode { return CommandSetAdvertName }
 func (SetAdvertName) isCommand()        {}
 
-// RunCLICommand carries one CommonCLI line for the companion to run on its
+// RunCLICommand carries one command line for the companion to run on its
 // own behalf. The reference refuses a frame shorter than three bytes — the
 // code and at least two characters — and answers with CLIReply.
 type RunCLICommand struct {
