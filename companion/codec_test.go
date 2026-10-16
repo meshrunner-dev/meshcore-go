@@ -63,7 +63,8 @@ func TestTypedCommandsRoundTrip(t *testing.T) {
 			MultiACKs: 1, HasTelemetry: true, HasAdvertLoc: true, HasMultiACKs: true},
 		GetStats{Type: StatsRadio}, GetChannel{Index: 2},
 		ImportPrivateKey{PrivateKey: [64]byte{0: 1, 63: 2}},
-		SendRawData{Path: []byte{1, 2}, Data: []byte{3, 4, 5, 6}},
+		SendRawData{PathLen: 0x02, Path: []byte{1, 2}, Data: []byte{3, 4, 5, 6}},
+		SendRawData{PathLen: 0x81, Path: []byte{1, 2, 3}, Data: []byte{4, 5, 6, 7}},
 		SendLogin{PublicKey: [32]byte{1}, Password: "secret"},
 		ContactRequest{Kind: CommandSendStatusRequest, PublicKey: [32]byte{2}},
 		ContactRequest{Kind: CommandHasConnection, PublicKey: [32]byte{3}},
@@ -141,6 +142,42 @@ func TestCLICommandAndReplyGolden(t *testing.T) {
 	// The reply is a response, not a push: a mailbox may carry it back.
 	if _, err := MarshalResponse(EncodedResponse{Payload: reply}); err != nil {
 		t.Fatalf("durable CLI reply: %v", err)
+	}
+}
+
+func TestSendRawDataPathDescriptorGolden(t *testing.T) {
+	// Since 1.18.0 the reference reads the path length as a descriptor:
+	// 0x41 is one hop of a two-byte hash, not sixty-five path bytes.
+	wire := []byte{25, 0x41, 0xaa, 0xbb, 1, 2, 3, 4}
+	decoded, err := DecodeCommand(wire)
+	if err != nil {
+		t.Fatalf("raw data decode: %v", err)
+	}
+	got, ok := decoded.(SendRawData)
+	if !ok || got.PathLen != 0x41 || !bytes.Equal(got.Path, []byte{0xaa, 0xbb}) ||
+		!bytes.Equal(got.Data, []byte{1, 2, 3, 4}) {
+		t.Fatalf("decoded raw data = %#v", decoded)
+	}
+	encoded, err := MarshalCommand(got)
+	if err != nil || !bytes.Equal(encoded, wire) {
+		t.Fatalf("raw data = % X, %v", encoded, err)
+	}
+	for _, descriptor := range []byte{0xff, 0xc1, 0x7f} {
+		if _, err := DecodeCommand([]byte{25, descriptor, 1, 2, 3, 4}); !errors.Is(err, ErrUnsupportedVariant) {
+			t.Errorf("descriptor 0x%02x error = %v, want unsupported variant", descriptor, err)
+		}
+	}
+	if _, err := DecodeCommand(wire[:7]); !errors.Is(err, ErrMalformedCommand) {
+		t.Fatalf("short raw data error = %v, want malformed command", err)
+	}
+	for _, command := range []SendRawData{
+		{PathLen: 0x41, Path: []byte{0xaa}, Data: []byte{1, 2, 3, 4}},
+		{PathLen: 0xff, Data: []byte{1, 2, 3, 4}},
+		{PathLen: 0x41, Path: []byte{0xaa, 0xbb}, Data: []byte{1, 2, 3}},
+	} {
+		if _, err := MarshalCommand(command); !errors.Is(err, ErrMalformedCommand) {
+			t.Errorf("%#v encode error = %v, want malformed command", command, err)
+		}
 	}
 }
 

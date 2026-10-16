@@ -3,6 +3,8 @@ package companion
 import (
 	"encoding/binary"
 	"fmt"
+
+	"meshrunner.dev/pkg/meshcore"
 )
 
 // MarshalCommand encodes one typed command including its leading code.
@@ -125,11 +127,12 @@ func MarshalCommand(command Command) ([]byte, error) {
 	case ImportPrivateKey:
 		out = append([]byte{byte(CommandImportPrivateKey)}, c.PrivateKey[:]...)
 	case SendRawData:
-		if len(c.Path) > 127 || len(c.Data) < 4 {
-			return nil, fmt.Errorf("%w: raw data has path %d and body %d", ErrMalformedCommand,
-				len(c.Path), len(c.Data))
+		if !meshcore.ValidPathLen(c.PathLen) || meshcore.PathByteLen(c.PathLen) != len(c.Path) ||
+			len(c.Data) < 4 {
+			return nil, fmt.Errorf("%w: raw-data path descriptor 0x%02x has %d bytes and body %d",
+				ErrMalformedCommand, c.PathLen, len(c.Path), len(c.Data))
 		}
-		out = []byte{byte(CommandSendRawData), byte(len(c.Path))}
+		out = []byte{byte(CommandSendRawData), c.PathLen}
 		out = append(out, c.Path...)
 		out = append(out, c.Data...)
 	case SendLogin:

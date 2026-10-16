@@ -4,6 +4,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+
+	"meshrunner.dev/pkg/meshcore"
 )
 
 var (
@@ -271,11 +273,13 @@ type ImportPrivateKey struct {
 func (ImportPrivateKey) Code() CommandCode { return CommandImportPrivateKey }
 func (ImportPrivateKey) isCommand()        {}
 
-// SendRawData originates an opaque direct payload over a one-byte-hash path.
-// The legacy command cannot represent a flood.
+// SendRawData originates an opaque direct payload. PathLen is the encoded
+// path descriptor and Path the exact bytes it describes; the command
+// cannot represent a flood.
 type SendRawData struct {
-	Path []byte
-	Data []byte
+	PathLen uint8
+	Path    []byte
+	Data    []byte
 }
 
 func (SendRawData) Code() CommandCode { return CommandSendRawData }
@@ -630,11 +634,15 @@ func DecodeCommand(payload []byte) (Command, error) {
 		if err := need(code, payload, 6); err != nil {
 			return nil, err
 		}
-		pathLen := int(int8(payload[1]))
-		if pathLen < 0 || 2+pathLen+4 > len(payload) {
-			return nil, fmt.Errorf("%w: command %d cannot flood or has a short body", ErrUnsupportedVariant, code)
+		descriptor := payload[1]
+		if !meshcore.ValidPathLen(descriptor) {
+			return nil, fmt.Errorf("%w: command %d path descriptor 0x%02x", ErrUnsupportedVariant, code, descriptor)
 		}
-		return SendRawData{Path: append([]byte(nil), payload[2:2+pathLen]...),
+		pathLen := meshcore.PathByteLen(descriptor)
+		if 2+pathLen+4 > len(payload) {
+			return nil, fmt.Errorf("%w: command %d has a short body", ErrMalformedCommand, code)
+		}
+		return SendRawData{PathLen: descriptor, Path: append([]byte(nil), payload[2:2+pathLen]...),
 			Data: append([]byte(nil), payload[2+pathLen:]...)}, nil
 	case CommandSendLogin:
 		if err := need(code, payload, 33); err != nil {
