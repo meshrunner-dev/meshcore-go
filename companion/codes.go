@@ -6,11 +6,31 @@
 // physical companion.
 package companion
 
-import "fmt"
+import (
+	"fmt"
+
+	meshcore "meshrunner.dev/pkg/meshcore"
+)
 
 // MaxPayload is the largest command, response or push frame accepted by the
 // reference companion interfaces.
 const MaxPayload = 176
+
+// MaxRawLogPayload is the largest PushLogRXData frame: code, SNR, RSSI and a
+// whole packet. It exceeds the reference, whose MAX_FRAME_SIZE
+// (src/helpers/BaseSerialInterface.h) caps every frame at MaxPayload, so
+// that logRxRaw (examples/companion_radio/MyMesh.cpp) logs no packet over
+// 173 bytes. The framing's 16-bit length carries a whole one.
+const MaxRawLogPayload = 3 + meshcore.MaxTransUnit
+
+// payloadLimit is the frame ceiling for a payload led by code travelling in
+// direction.
+func payloadLimit(direction Direction, code byte) int {
+	if direction == ToApplication && code == byte(PushLogRXData) {
+		return MaxRawLogPayload
+	}
+	return MaxPayload
+}
 
 // CommandCode identifies an application-to-companion command.
 type CommandCode uint8

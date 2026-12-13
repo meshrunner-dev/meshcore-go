@@ -48,11 +48,15 @@ func ReadFrame(r io.Reader, want Direction) (Frame, error) {
 	if n == 0 {
 		return Frame{}, ErrEmptyPayload
 	}
-	if n > MaxPayload {
+	ceiling := MaxPayload
+	if want == ToApplication {
+		ceiling = MaxRawLogPayload
+	}
+	if n > ceiling {
 		if _, err := io.CopyN(io.Discard, r, int64(n)); err != nil {
 			return Frame{}, fmt.Errorf("discard oversized companion frame: %w", err)
 		}
-		return Frame{}, fmt.Errorf("%w: %d > %d", ErrPayloadTooLarge, n, MaxPayload)
+		return Frame{}, fmt.Errorf("%w: %d > %d", ErrPayloadTooLarge, n, ceiling)
 	}
 	payload := make([]byte, n)
 	if _, err := io.ReadFull(r, payload); err != nil {
@@ -61,6 +65,9 @@ func ReadFrame(r io.Reader, want Direction) (Frame, error) {
 	direction := Direction(header[0])
 	if direction != want {
 		return Frame{}, fmt.Errorf("%w: got %q, want %q", ErrDirection, direction, want)
+	}
+	if limit := payloadLimit(direction, payload[0]); n > limit {
+		return Frame{}, fmt.Errorf("%w: %d > %d", ErrPayloadTooLarge, n, limit)
 	}
 	return Frame{Direction: direction, Payload: payload}, nil
 }
@@ -72,8 +79,8 @@ func WriteFrame(w io.Writer, direction Direction, payload []byte) error {
 	case 0:
 		return ErrEmptyPayload
 	default:
-		if len(payload) > MaxPayload {
-			return fmt.Errorf("%w: %d > %d", ErrPayloadTooLarge, len(payload), MaxPayload)
+		if limit := payloadLimit(direction, payload[0]); len(payload) > limit {
+			return fmt.Errorf("%w: %d > %d", ErrPayloadTooLarge, len(payload), limit)
 		}
 	}
 	if direction != ToDevice && direction != ToApplication {

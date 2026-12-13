@@ -587,7 +587,7 @@ func MarshalResponse(r Response) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(out) == 0 || len(out) > MaxPayload {
+	if len(out) == 0 || len(out) > payloadLimit(ToApplication, out[0]) {
 		return nil, fmt.Errorf("%w: encoded length %d", ErrInvalidResponse, len(out))
 	}
 	return out, nil

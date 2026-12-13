@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"testing"
+
+	meshcore "meshrunner.dev/pkg/meshcore"
 )
 
 func TestTCPEnvelopeGolden(t *testing.T) {
@@ -76,6 +78,44 @@ func TestReadFrameRejectsAndConsumesOversize(t *testing.T) {
 	}
 	if _, err := ReadFrame(wire, ToDevice); err != nil {
 		t.Fatalf("stream not aligned after oversize: %v", err)
+	}
+}
+
+func TestRawLogPushCarriesAWholePacket(t *testing.T) {
+	payload := append([]byte{byte(PushLogRXData), 8, 0xa0}, bytes.Repeat([]byte{0x55}, meshcore.MaxTransUnit)...)
+	if _, err := MarshalResponse(Push{Code: PushLogRXData, Body: payload[1:]}); err != nil {
+		t.Fatalf("MarshalResponse: %v", err)
+	}
+	var wire bytes.Buffer
+	if err := WriteFrame(&wire, ToApplication, payload); err != nil {
+		t.Fatalf("WriteFrame: %v", err)
+	}
+	got, err := ReadFrame(&wire, ToApplication)
+	if err != nil || !bytes.Equal(got.Payload, payload) {
+		t.Fatalf("ReadFrame = % X, %v", got.Payload, err)
+	}
+}
+
+func TestOnlyTheRawLogPushExceedsMaxPayload(t *testing.T) {
+	advert := append([]byte{byte(PushAdvert)}, bytes.Repeat([]byte{0x55}, MaxPayload)...)
+	if _, err := MarshalResponse(Push{Code: PushAdvert, Body: advert[1:]}); !errors.Is(err, ErrInvalidResponse) {
+		t.Fatalf("MarshalResponse long advert error = %v", err)
+	}
+	if err := WriteFrame(io.Discard, ToApplication, advert); !errors.Is(err, ErrPayloadTooLarge) {
+		t.Fatalf("WriteFrame long advert error = %v", err)
+	}
+	rawLog := append([]byte{byte(PushLogRXData)}, bytes.Repeat([]byte{0x55}, MaxPayload)...)
+	if err := WriteFrame(io.Discard, ToDevice, rawLog); !errors.Is(err, ErrPayloadTooLarge) {
+		t.Fatalf("WriteFrame long frame to the device error = %v", err)
+	}
+	wire := bytes.NewBuffer([]byte{'>', byte(len(advert)), byte(len(advert) >> 8)})
+	wire.Write(advert)
+	wire.Write([]byte{'>', 1, 0, byte(PushAdvert)})
+	if _, err := ReadFrame(wire, ToApplication); !errors.Is(err, ErrPayloadTooLarge) {
+		t.Fatalf("ReadFrame long advert error = %v", err)
+	}
+	if _, err := ReadFrame(wire, ToApplication); err != nil {
+		t.Fatalf("stream not aligned after a long advert: %v", err)
 	}
 }
 
