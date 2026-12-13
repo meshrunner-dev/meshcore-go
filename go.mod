@@ -1,10 +1,10 @@
 module meshrunner.dev/pkg/meshcore
 
-go 1.26
+go 1.26.0
 
 require (
 	filippo.io/edwards25519 v1.2.0
-	golang.org/x/crypto v0.55.0
+	golang.org/x/crypto v0.60.0
 )
 
 require (
@@ -14,7 +14,7 @@ require (
 
 require (
 	github.com/gorilla/websocket v1.5.3 // indirect
-	golang.org/x/net v0.57.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/sync v0.17.0 // indirect
 )
 
